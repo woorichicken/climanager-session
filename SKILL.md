@@ -6,7 +6,7 @@ description: >-
   read the screen — while the user watches and can take over at any time. Uses `scripts/clim.mjs`
   (REST, no dependencies), so no MCP setup is needed. Use when the user says "open it in CLI
   Manager", "spin up a terminal and have an agent do X", "delegate this to another agent
-  session", "clim", or "AI Control API", and when they ask about a session opened this way ("is
+  session", "clim", "AI Control API", "onboarding", "set it up" or "register a project", and when they ask about a session opened this way ("is
   it done?"). From CLI Manager 1.11 it can also drive sessions the user opened — only when the
   request points at one. Also use it to hand the user a clickable session link, to ping the user
   through the app inbox ("tell me when you need a login"), to keep a header checklist, to sort
@@ -43,6 +43,7 @@ Not a checklist to run — pick the row you need. Details for the app features a
 
 | Feature | Command | One line | App |
 | --- | --- | --- | --- |
+| First-time connection | `doctor` → user turns the API on → pick a folder → test session | "onboarding", "set it up", "register a project" — same order as the app's Getting started card; the user registers the folder in the app (an API-registered folder carries the AI mark); see [`references/onboarding.md`](references/onboarding.md) | next release |
 | Status · lists | `doctor` · `templates` · `workspaces` · `sessions [--all]` | is the API on, what can be opened, which sessions exist | 1.10 (`--all` 1.11) |
 | Open and drive | `open` · `send` · `wait` · `read` · `focus` | open a visible terminal, type, wait, read the screen | 1.10 |
 | Pick the agent | `open --agent claude\|codex\|codex-research --model … --effort …` | no template needed; see [Picking an agent](#picking-an-agent) | any |
