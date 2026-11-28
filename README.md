@@ -15,12 +15,13 @@ npx skills add woorichicken/climanager-session@climanager-session
 
 ## Skills in this repository
 
-Take only the ones you want — each installs on its own.
+`climanager-session` is required — it is the one that talks to the app. The others are optional: take only the ones you want; each installs on its own.
 
 | Skill | What it does | Install |
 | --- | --- | --- |
-| [`climanager-session`](skills/climanager-session/SKILL.md) | The engine: open visible sessions, type, wait, read the screen | `npx skills add woorichicken/climanager-session@climanager-session -g` |
-| [`climanager-team`](skills/climanager-team/SKILL.md) | A home folder and role cards for a chief session that runs project leads and work sessions. Needs `climanager-session` | `npx skills add woorichicken/climanager-session@climanager-team -g` |
+| [`climanager-session`](skills/climanager-session/SKILL.md) | **Required.** The engine: open visible sessions, type, wait, read the screen | `npx skills add woorichicken/climanager-session@climanager-session -g` |
+| [`climanager-onboarding`](skills/climanager-onboarding/SKILL.md) | Optional. First-time setup with you, step by step: API on, project folder, a test session, then templates, the Chat view and the phone connection if you want them. Needs `climanager-session` | `npx skills add woorichicken/climanager-session@climanager-onboarding -g` |
+| [`climanager-team`](skills/climanager-team/SKILL.md) | Optional. A home folder and role cards for a chief session that runs project leads and work sessions. Needs `climanager-session` | `npx skills add woorichicken/climanager-session@climanager-team -g` |
 
 `npx skills add woorichicken/climanager-session --list` shows them all.
 

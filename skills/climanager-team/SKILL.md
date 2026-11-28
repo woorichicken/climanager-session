@@ -33,8 +33,8 @@ TEAM=~/.claude/skills/climanager-team
 
 ## 0. Before you start
 
-- `node "$CLI" doctor` must print `OK`. If it doesn't, run the onboarding in `climanager-session`
-  (`references/onboarding.md`) first.
+- `node "$CLI" doctor` must print `OK`. If it doesn't, run the onboarding first (the
+  `climanager-onboarding` skill; without it, "First-time setup" in `climanager-session`).
 - Ask the user, **once**, and wait for the answers — do not guess any of them:
   1. Where should the team folder live? Default `~/.climanager/chief` (CLI Manager does not manage
      this subfolder; it is the user's).
