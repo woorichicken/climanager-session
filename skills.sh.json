@@ -1,0 +1,14 @@
+{
+  "$schema": "https://skills.sh/schemas/skills.sh.schema.json",
+  "notGrouped": "bottom",
+  "groupings": [
+    {
+      "title": "CLI Manager",
+      "description": "Drive visible terminal sessions in the CLI Manager desktop app, and run a small team of agent sessions on top of it.",
+      "skills": [
+        "climanager-session",
+        "climanager-team"
+      ]
+    }
+  ]
+}

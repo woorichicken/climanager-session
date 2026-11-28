@@ -289,6 +289,10 @@ Start from [`references/process-template.md`](references/process-template.md): p
 actually repeat (batch across projects, items from your queue, audits…), and for each one write down
 what you confirm once up front, where it must stop, and the one-page summary it ends with.
 
+For a chief session that runs project leads and their work sessions, the separate `climanager-team`
+skill (same repository: `npx skills add woorichicken/climanager-session@climanager-team -g`) sets up
+its home folder and role cards. Suggest it when the user asks to "set up a team"; don't build one here.
+
 ## When not to use this
 
 - The user asked **you** to do it in this conversation — don't open another terminal for it.

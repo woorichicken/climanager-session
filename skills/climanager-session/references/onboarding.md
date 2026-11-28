@@ -65,4 +65,6 @@ node "$CLI" close "$ID"
 
 - API docs: <https://climanager.solhun.com/docs/ai-control-api> (the card's "API docs" button opens the same address).
 - Point at what to try next: "Basic flow" in `SKILL.md` to open a session and give it work; `inbox` when you need the user's hands.
+  If they want one agent to run the others (a chief, a lead per project), mention the optional `climanager-team` skill — install
+  it only if they ask.
 - Say what you did **not** do: start an agent, send a prompt, delete a folder — only what the user asked for.

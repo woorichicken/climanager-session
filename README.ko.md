@@ -10,6 +10,17 @@
 npx skills add woorichicken/climanager-session@climanager-session
 ```
 
+## 이 저장소의 스킬
+
+필요한 것만 골라 설치하세요 — 하나씩 따로 설치됩니다.
+
+| 스킬 | 하는 일 | 설치 |
+| --- | --- | --- |
+| [`climanager-session`](skills/climanager-session/SKILL.md) | 엔진: 보이는 세션을 열고, 입력하고, 기다리고, 화면을 읽습니다 | `npx skills add woorichicken/climanager-session@climanager-session -g` |
+| [`climanager-team`](skills/climanager-team/SKILL.md) | 팀장들과 작업 세션을 이끄는 총괄 세션의 집 폴더와 역할 카드. `climanager-session` 이 필요합니다 | `npx skills add woorichicken/climanager-session@climanager-team -g` |
+
+`npx skills add woorichicken/climanager-session --list` 로 전부 볼 수 있습니다.
+
 ## 이렇게 말하면 됩니다
 
 - "`~/code/api` 를 CLI Manager 에서 Claude Code 로 열고 실패하는 테스트 고치라고 해줘"
@@ -51,8 +62,12 @@ CAPTCHA·보안문자는 풀지 않고 인박스로 사람에게 넘깁니다.
 이 스킬은 **엔진**입니다 — 열고, 입력하고, 기다리고, 읽습니다. 어떤 프로젝트를 돌릴지, 에이전트가
 어디까지 혼자 배포해도 되는지, 어디서 멈추고 물어야 하는지, 아침에 무엇을 보고 싶은지 같은
 **프로세스**는 사람마다 다릅니다. 그건 이 스킬을 부르는 **자기만의 스킬**로 만드세요.
-[`references/process-template.md`](references/process-template.md)에서 시작하면 됩니다.
+[`references/process-template.md`](skills/climanager-session/references/process-template.md)에서 시작하면 됩니다.
 이미 두세 번 반복한 일부터 케이스로 옮기세요 — 한 번도 안 돌려 본 프로세스는 추측입니다.
+
+에이전트 하나가 나머지를 이끌게 하려면(내가 말하는 총괄 · 프로젝트마다 팀장 · 팀장 밑의 작업 세션)
+[`climanager-team`](skills/climanager-team/SKILL.md)을 설치하고 "팀 세팅해줘"라고 하세요. 역할 카드가 든 빈 팀 폴더를
+만들고 총괄 세션을 엽니다 — 누가 무엇을 정할지는 직접 채웁니다.
 
 ## 종료 코드
 

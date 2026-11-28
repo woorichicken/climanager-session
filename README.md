@@ -13,6 +13,17 @@ take over at any time.
 npx skills add woorichicken/climanager-session@climanager-session
 ```
 
+## Skills in this repository
+
+Take only the ones you want — each installs on its own.
+
+| Skill | What it does | Install |
+| --- | --- | --- |
+| [`climanager-session`](skills/climanager-session/SKILL.md) | The engine: open visible sessions, type, wait, read the screen | `npx skills add woorichicken/climanager-session@climanager-session -g` |
+| [`climanager-team`](skills/climanager-team/SKILL.md) | A home folder and role cards for a chief session that runs project leads and work sessions. Needs `climanager-session` | `npx skills add woorichicken/climanager-session@climanager-team -g` |
+
+`npx skills add woorichicken/climanager-session --list` shows them all.
+
 ## What you can say
 
 - "Open `~/code/api` in CLI Manager with Claude Code and have it fix the failing test."
@@ -86,8 +97,12 @@ A green session with a bot icon appears in the sidebar. Type into it whenever yo
 This skill is the **engine**: open, type, wait, read. The **process** — which projects, what an agent
 may ship on its own, where it must stop and ask you, what you want to see in the morning — is personal.
 Write it as your own skill that calls `climanager-session`, starting from
-[`references/process-template.md`](references/process-template.md). Begin with the work you have
+[`references/process-template.md`](skills/climanager-session/references/process-template.md). Begin with the work you have
 already repeated two or three times; a process you have never run is a guess.
+
+If you want one agent to run the others — a chief you talk to, a lead per project, work sessions under
+each lead — install [`climanager-team`](skills/climanager-team/SKILL.md) and say "set up my team". It
+creates an empty team folder with role cards and opens the chief; you fill in who may decide what.
 
 ## Exit codes
 
@@ -123,7 +138,7 @@ The skill's rules (answer questions with keys, don't focus unless asked, …) ap
 
 If you run several agents at once, you can make every first prompt carry the same rules
 (for example, "check the load average before running E2E"). Copy
-[`prompts/session-policy.example.md`](prompts/session-policy.example.md) to
+[`prompts/session-policy.example.md`](skills/climanager-session/prompts/session-policy.example.md) to
 `~/.climanager/session-policy.md` and edit it. Without that file nothing is appended.
 `clim policy` shows the current text; `--no-policy` skips it for one session.
 
@@ -154,10 +169,12 @@ API contract: [control-api.md](https://github.com/woorichicken/CLI_manager/blob/
 
 ## Development
 
-`scripts/clim.mjs` has no dependencies. Its tests run against a fake API, no app needed:
+Each skill lives in `skills/<name>/`. The scripts have no dependencies, and their tests need no app
+(`clim.mjs` is tested against a fake API):
 
 ```bash
-node --test scripts/clim.test.mjs scripts/group.test.mjs
+(cd skills/climanager-session && node --test scripts/clim.test.mjs scripts/group.test.mjs)
+(cd skills/climanager-team && node --test scripts/init-team.test.mjs)
 ```
 
 ## License
