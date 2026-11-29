@@ -43,7 +43,7 @@ Not a checklist to run — pick the row you need. Details for the app features a
 
 | Feature | Command | One line | App |
 | --- | --- | --- | --- |
-| First-time connection | `doctor` → user turns the API on → pick a folder → test session | "onboarding", "set it up", "register a project" — the step-by-step procedure (with templates, Chat view and phone) is the separate `climanager-onboarding` skill: `npx skills add woorichicken/climanager-session@climanager-onboarding -g`, ask before installing. Without it: `doctor`, then let the user register the folder in the app (an API-registered folder carries the AI mark) | next release |
+| First-time connection | `doctor` → user turns the API on → pick a folder → test session | "onboarding", "set it up", "register a project" — the step-by-step procedure (with templates, Chat view and phone) is the separate `climanager-onboarding` skill: `npx skills add woorichicken/climanager-session@climanager-onboarding -g`, ask before installing. Without it: `doctor`, then let the user register the folder in the app (an API-registered folder carries the AI mark) | 1.39 |
 | Status · lists | `doctor` · `templates` · `workspaces` · `sessions [--all]` | is the API on, what can be opened, which sessions exist | 1.10 (`--all` 1.11) |
 | Open and drive | `open` · `send` · `wait` · `read` · `focus` | open a visible terminal, type, wait, read the screen | 1.10 |
 | Pick the agent | `open --agent claude\|codex\|codex-research --model … --effort …` | no template needed; see [Picking an agent](#picking-an-agent) | any |
