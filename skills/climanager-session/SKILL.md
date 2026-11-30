@@ -55,6 +55,7 @@ Not a checklist to run — pick the row you need. Details for the app features a
 | Header checklist | `checklists` · `checklist new\|show\|add\|check\|edit\|rm-item\|rm` | the plan both of you see; it outlives sessions | 1.24 |
 | Split a conversation | `fork [<session>] --message "…" [--excerpt]` | **only when the user asks** — a new session continues the conversation | 1.31 |
 | On a schedule | `crons` · `cron new\|show\|edit\|run\|runs\|pause\|resume\|rm` | Autocron — the app opens a session (or types into a loop) at set times | 1.34 |
+| Extend the app (plugins) | the `climanager-plugin` skill — `new-plugin.mjs` · `check-plugin.mjs --run` | a header button and tab page, or a Chat `@` group, from your own code; not a session command, so it is its own skill: `npx skills add woorichicken/climanager-session@climanager-plugin -g` | 1.40 |
 | Wait on many | `watch [--prefix "AI: "]` | one line per event: `IDLE` · `QUESTION` · `LOAD` · `TIMEOUT` | 1.10 |
 | Shared rules | `policy` · `open --no-policy` | optional text appended to every first prompt | any |
 

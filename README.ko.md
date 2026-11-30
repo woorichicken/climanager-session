@@ -19,6 +19,7 @@ npx skills add woorichicken/climanager-session@climanager-session
 | [`climanager-session`](skills/climanager-session/SKILL.md) | **필수.** 엔진: 보이는 세션을 열고, 입력하고, 기다리고, 화면을 읽습니다 | `npx skills add woorichicken/climanager-session@climanager-session -g` |
 | [`climanager-onboarding`](skills/climanager-onboarding/SKILL.md) | 선택. 처음 설정을 함께 한 단계씩: API 켜기, 프로젝트 폴더, 시험 세션, 원하면 템플릿·Chat 보기·폰 연결까지. `climanager-session` 이 필요합니다 | `npx skills add woorichicken/climanager-session@climanager-onboarding -g` |
 | [`climanager-team`](skills/climanager-team/SKILL.md) | 선택. 팀장들과 작업 세션을 이끄는 총괄 세션의 집 폴더와 역할 카드. `climanager-session` 이 필요합니다 | `npx skills add woorichicken/climanager-session@climanager-team -g` |
+| [`climanager-plugin`](skills/climanager-plugin/SKILL.md) | 선택. 내 CLI Manager 플러그인 만들기 — 헤더 버튼과 탭 화면, 또는 Chat `@` 메뉴 묶음: 템플릿과, 앱과 같은 매니페스트 규칙으로 검사하고 서버를 앱처럼 띄워 보는 검사기(CLI Manager 1.40+). `climanager-session` 없이도 됩니다 | `npx skills add woorichicken/climanager-session@climanager-plugin -g` |
 
 `npx skills add woorichicken/climanager-session --list` 로 전부 볼 수 있습니다.
 

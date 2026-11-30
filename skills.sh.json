@@ -4,11 +4,12 @@
   "groupings": [
     {
       "title": "CLI Manager",
-      "description": "Drive visible terminal sessions in the CLI Manager desktop app, and run a small team of agent sessions on top of it.",
+      "description": "Drive visible terminal sessions in the CLI Manager desktop app, run a small team of agent sessions on top of it, and extend the app with plugins.",
       "skills": [
         "climanager-session",
         "climanager-onboarding",
-        "climanager-team"
+        "climanager-team",
+        "climanager-plugin"
       ]
     }
   ]

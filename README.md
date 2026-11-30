@@ -22,6 +22,7 @@ npx skills add woorichicken/climanager-session@climanager-session
 | [`climanager-session`](skills/climanager-session/SKILL.md) | **Required.** The engine: open visible sessions, type, wait, read the screen | `npx skills add woorichicken/climanager-session@climanager-session -g` |
 | [`climanager-onboarding`](skills/climanager-onboarding/SKILL.md) | Optional. First-time setup with you, step by step: API on, project folder, a test session, then templates, the Chat view and the phone connection if you want them. Needs `climanager-session` | `npx skills add woorichicken/climanager-session@climanager-onboarding -g` |
 | [`climanager-team`](skills/climanager-team/SKILL.md) | Optional. A home folder and role cards for a chief session that runs project leads and work sessions. Needs `climanager-session` | `npx skills add woorichicken/climanager-session@climanager-team -g` |
+| [`climanager-plugin`](skills/climanager-plugin/SKILL.md) | Optional. Build your own CLI Manager plugin — a header button and tab page, or a group in the Chat `@` menu: a template, a checker that uses the app's own manifest rules and runs your server like the app does (CLI Manager 1.40+). Works without `climanager-session` | `npx skills add woorichicken/climanager-session@climanager-plugin -g` |
 
 `npx skills add woorichicken/climanager-session --list` shows them all.
 

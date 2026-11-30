@@ -1,0 +1,4 @@
+interface:
+  display_name: "CLI Manager plugin"
+  short_description: "Write, check and install a CLI Manager plugin (app 1.40+)"
+  default_prompt: "Use $climanager-plugin to build a CLI Manager plugin"

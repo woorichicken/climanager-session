@@ -1,0 +1,11 @@
+{
+  "id": "__ID__",
+  "name": "__NAME__",
+  "version": "0.1.0",
+  "description": "__DESCRIPTION__",
+  "requires": { "climanager": ">=1.40.0" },
+  "server": "server.mjs",
+  "panel": { "title": "__TITLE__", "entry": "panel/index.html" },
+  "mentions": { "title": "__TITLE__" },
+  "network": []
+}
