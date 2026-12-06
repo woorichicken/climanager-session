@@ -123,3 +123,35 @@ node "$CLI" cron show|edit|run|runs|pause|resume|rm <job>
 - Names are unique (case ignored). An `attach` run types nothing if the loop's input box already has
   text or a question is on screen — it records `failed` instead.
 - `cron run` exits 1 when the run failed. Make test jobs with `--off` and remove them afterwards.
+
+## Remote hosts (app 1.43+)
+
+A session can run on another machine. The app ssh-es there and runs the command inside a tmux session on our own socket,
+so the agent keeps working when the connection drops or this Mac sleeps; the app reconnects to the same session. The session
+sits in the same sidebar with a small host mark.
+
+```bash
+clim hosts                                   # Settings > Remote hosts (app 1.45+): on/off, target, folder, account, who added it
+clim hosts check "Build box"                 # one ssh (~25 s): connected · tmux · claude · codex · login · each token
+clim open ~/proj --host "Build box" --agent claude --prompt "run the tests"   # the entry's folder and account are used
+clim open ~/proj --host build-box --remote-cwd ~/work/app --command sh       # a plain ssh alias works too
+```
+
+- **What to use it for**: work that needs that machine — a GPU box, a Linux build, a server's logs, a long job that should
+  not stop when the laptop sleeps. Open it, give the first prompt, and come back later; `read`, `wait` and `send` work as on
+  any session, and so does Chat for Claude.
+- The folder argument is still this Mac's workspace for the sidebar; the work happens in `--remote-cwd` (or the entry's
+  folder, or the remote home).
+- **Claude account**: an entry can carry one — none, *follow aswap* (the active account on this Mac when the session opens),
+  or a fixed token name. The token itself lives only on the host (`~/.config/climanager-tokens/token-<name>`, 0600); the
+  app knows only the name, and the session keeps the account it got when it opened. Over ssh the macOS keychain is locked,
+  so a host without a token file shows "not logged in" in `hosts check`.
+- **Editing the list (app 1.47+)**: `clim hosts add <name> <target> [--folder <dir>] [--account none|aswap|<token name>] [--off]`,
+  `clim hosts edit <name> [--name …] [--target …] [--folder …|--folder=] [--account …] [--on|--off]`, `clim hosts remove <name>`.
+  The target is an ssh alias, `user@host`, `host:port` or `user@host:port`, with the same checks as Settings (nothing that
+  starts with `-`, no shell characters). The API changes and deletes **only the hosts it added** — they show *Added by API*
+  in Settings; a host the user added answers `403 added_by_user`, so ask the user. Turning a host off or deleting it never
+  touches open sessions; it only stops new ones (`409 host_disabled`).
+- Before 1.43 the app ignores `--host` and would run the command on this Mac, so `clim` checks the version first.
+- Not on remote sessions yet: Reply in thread, attachments, `@` files and file links (they would read this Mac's files).
+  The `/` menu shows the host's own skills and commands.

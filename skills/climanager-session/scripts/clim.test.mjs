@@ -428,7 +428,13 @@ function startRoutedApi(routes) {
                 res.statusCode = 404;
                 return res.end(JSON.stringify({ error: { code: 'not_found', message: key } }));
             }
-            res.end(JSON.stringify(typeof answer === 'function' ? answer() : answer));
+            const value = typeof answer === 'function' ? answer() : answer;
+            // { __status, body } stands in for an error answer (403 added_by_user and the like)
+            if (value && value.__status) {
+                res.statusCode = value.__status;
+                return res.end(JSON.stringify(value.body));
+            }
+            res.end(JSON.stringify(value));
         });
     });
     return listen(server).then((api) => ({ ...api, requests }));
@@ -1297,4 +1303,97 @@ test('watch: --idle-polls must be a positive whole number (2)', async (t) => {
     const api = await startWatchApi(['idle']);
     t.after(api.close);
     assert.equal((await runClim(['watch', '--idle-polls', '0'], api.url, watchEnv())).status, 2);
+});
+
+// ---------------------------------------------------------------- remote hosts (decisions 0018 · 0021)
+const health147 = { app: 'CLI Manager', version: '1.47.0' };
+const apiHost = { id: 'h9', name: 'Build box', target: 'build-box', destination: 'build-box', defaultCwd: '~/w', enabled: true, claudeAccount: { mode: 'aswap' }, addedBy: 'api' };
+
+test('hosts: on/off · name · target · folder · account · who added it', async (t) => {
+    const api = await startRoutedApi({
+        'GET /v1/health': { app: 'CLI Manager', version: '1.45.0' },
+        'GET /v1/hosts': { hosts: [
+            apiHost,
+            { id: 'h2', name: 'Lab', target: 'bob@lab:2222', destination: 'ssh://bob@lab:2222', defaultCwd: null, enabled: false, claudeAccount: { mode: 'fixed', name: 'work' }, addedBy: 'user' }
+        ] }
+    });
+    t.after(api.close);
+    const r = await runClim(['hosts'], api.url);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /on {3}Build box {2}build-box {2}folder ~\/w {2}Claude: follows aswap {2}\(added by API\)/);
+    assert.match(r.stdout, /off {2}Lab {2}bob@lab:2222 {2}Claude: work\n/);
+});
+
+test('hosts check <name>: encodes the name · one line per field · exit 1 when not connected', async (t) => {
+    let connected = true;
+    const api = await startRoutedApi({
+        'GET /v1/health': health147,
+        'POST /v1/hosts/Build%20box/check': () => ({
+            host: { name: 'Build box', target: 'build-box' },
+            check: connected
+                ? { connected: true, tmux: 'tmux 3.8', claude: '2.1.337', codex: null, claudeLogin: 'logged-out', claudeTokens: [{ name: 'work', loggedIn: true }], tookMs: 900 }
+                : { connected: false, error: 'Connection refused', tookMs: 30 }
+        })
+    });
+    t.after(api.close);
+    const r = await runClim(['hosts', 'check', 'Build', 'box'], api.url);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /codex {5}none/);
+    assert.match(r.stdout, /tokens {4}work ✓/);
+    connected = false;
+    const down = await runClim(['hosts', 'check', 'Build box'], api.url);
+    assert.equal(down.status, 1);
+    assert.match(down.stdout, /no — Connection refused/);
+});
+
+test('hosts add · edit · remove: bodies carry only the given fields; a host the user added is refused with a host hint', async (t) => {
+    let owned = true;
+    const api = await startRoutedApi({
+        'GET /v1/health': health147,
+        'POST /v1/hosts': { host: apiHost },
+        'POST /v1/hosts/Build%20box': () => owned ? { host: { ...apiHost, enabled: false } } : { __status: 403, body: { error: { code: 'added_by_user', message: 'x' } } },
+        'DELETE /v1/hosts/Build%20box': () => owned ? { removed: true, host: apiHost } : { __status: 403, body: { error: { code: 'added_by_user', message: 'x' } } }
+    });
+    t.after(api.close);
+    const add = await runClim(['hosts', 'add', 'Build box', 'build-box', '--folder', '~/w', '--account', 'aswap'], api.url);
+    assert.equal(add.status, 0, add.stderr);
+    assert.deepEqual(api.requests.find((q) => q.method === 'POST' && q.path === '/v1/hosts').body, { name: 'Build box', target: 'build-box', defaultCwd: '~/w', claudeAccount: { mode: 'aswap' } });
+    const edit = await runClim(['hosts', 'edit', 'Build box', '--off', '--folder='], api.url);
+    assert.equal(edit.status, 0, edit.stderr);
+    assert.deepEqual(api.requests.find((q) => q.path === '/v1/hosts/Build%20box').body, { defaultCwd: '', enabled: false });
+    assert.match((await runClim(['hosts', 'remove', 'Build box'], api.url)).stdout, /removed: Build box/);
+    assert.equal((await runClim(['hosts', 'edit', 'Build box'], api.url)).status, 2);
+    assert.equal((await runClim(['hosts', 'add', 'A', 'a', '--account', 'a;b'], api.url)).status, 2);
+    owned = false;
+    const denied = await runClim(['hosts', 'remove', 'Build box'], api.url);
+    assert.equal(denied.status, 1);
+    assert.match(denied.stderr, /added this host in Settings/);
+});
+
+test('hosts add · open --host: an older app stops before the call', async (t) => {
+    const api = await startRoutedApi({ 'GET /v1/health': { version: '1.42.0' } });
+    t.after(api.close);
+    const add = await runClim(['hosts', 'add', 'A', 'a'], api.url);
+    assert.equal(add.status, 1);
+    assert.match(add.stderr, /1\.47\.0\+/);
+    const open = await runClim(['open', '/tmp/x', '--host', 'build-box', '--command', 'sh'], api.url);
+    assert.equal(open.status, 2);
+    assert.match(open.stderr, /1\.43\.0\+/);
+    assert.equal(api.requests.filter((q) => q.method !== 'GET').length, 0);
+});
+
+test('open --host: sends host and remoteCwd and prints the remote and the account', async (t) => {
+    const api = await startRoutedApi({
+        'GET /v1/health': health147,
+        'POST /v1/sessions': { session: { id: 'rrrr1111', name: 'r', workspaceName: 'w', cwd: '/x', command: 'sh', state: 'idle', awaitingInput: false, remote: { host: 'build-box', cwd: '~/app', claudeAccount: { via: 'aswap', name: 'work', note: null } } }, promptSent: false }
+    });
+    t.after(api.close);
+    const r = await runClim(['open', '/tmp/x', '--host', 'Build box', '--remote-cwd', '~/app', '--command', 'sh'], api.url);
+    assert.equal(r.status, 0, r.stderr);
+    const body = api.requests.find((q) => q.method === 'POST').body;
+    assert.equal(body.host, 'Build box');
+    assert.equal(body.remoteCwd, '~/app');
+    assert.match(r.stdout, /remote {3}build-box:~\/app/);
+    assert.match(r.stdout, /Claude {3}work \(aswap\)/);
+    assert.equal((await runClim(['open', '/tmp/x', '--remote-cwd', '~/a'], api.url)).status, 2);
 });

@@ -161,6 +161,11 @@ const USAGE = `clim — drive CLI Manager sessions (AI Control API / REST)
       --group <name>      put this session and the live sessions it opened earlier into a session folder with this name
       --no-group          never group on this open (automatic grouping is off unless CLIM_AUTO_GROUP=1)
       --ephemeral         temporary registration, removed with its last session (automatic for /tmp and scratch paths)
+      --host <name|alias> remote session (app 1.43+): the command runs in a tmux session on that machine (it survives a dropped
+                          connection). An ssh alias from ~/.ssh/config, or (app 1.45+) a Settings > Remote hosts name — then the
+                          entry's folder and Claude account are used, and a host that is turned off answers 409 host_disabled.
+                          The folder argument is still this Mac's workspace for the sidebar.
+      --remote-cwd <dir>  folder on the remote machine (with --host; default: the entry's folder or the remote home)
 
   clim send <session> "<text>" [options]        type into a session (Enter by default)
   clim send <session> --file <path> [options]   long instructions — keep the body in a file; sends ONE line:
@@ -196,6 +201,14 @@ const USAGE = `clim — drive CLI Manager sessions (AI Control API / REST)
       <folder> is an id or a name (case-insensitive); two folders with one name are refused (use the id).
   clim group [<session>] [--name <name>] [--force]   gather the live sessions that session (default: the current one) opened
                                                 into a "Group: <name>" folder — fewer than CLIM_GROUP_AT (5) only with --force
+  clim hosts                                    Settings > Remote hosts — on/off · name · target · folder · Claude account · who added it (app 1.45+)
+  clim hosts check <name>                       one ssh to the host (~25 s): connected · tmux · claude · codex · login · each token ✓/✗ (app 1.45+)
+  clim hosts add <name> <target> [--folder <dir on host>] [--account none|aswap|<token name>] [--off]
+                                                add a host (app 1.47+). target: an ssh alias, user@host, host:port or user@host:port
+  clim hosts edit <name> [--name <new>] [--target <t>] [--folder <dir>|--folder=] [--account …] [--on|--off]
+                                                change a host the API added (app 1.47+) — fields you leave out stay; --folder= clears the folder
+  clim hosts remove <name>                      delete a host the API added (app 1.47+). Hosts the user added in Settings
+                                                answer 403 added_by_user — ask the user. Open sessions are not touched.
   clim relations <session>                      Related pairs — opened / first worked on / added by hand (app 1.21+; ones a person removed are hidden)
   clim fork [<session>] [options]               split a conversation into a new session, like the Chat view's Fork button (app 1.31+)
       Only when a person explicitly asks to split. No session = the current one (inside an app terminal).
@@ -258,7 +271,8 @@ const FLAGS_WITH_VALUE = new Set([
     'template', 'command', 'name', 'prompt', 'workspace', 'folder', 'keys', 'wait', 'timeout', 'lines', 'quiet-ms',
     'prefix', 'interval', 'load-alert', 'idle-polls',
     'url', 'session', 'session-folder', 'hand-to', 'title', 'due', 'project', 'agent', 'model', 'effort', 'file',
-    'message', 'turn', 'schedule', 'mode', 'cwd', 'loop', 'missed', 'within', 'group'
+    'message', 'turn', 'schedule', 'mode', 'cwd', 'loop', 'missed', 'within', 'group',
+    'host', 'remote-cwd', 'target', 'account'
 ])
 
 // ---------------------------------------------------------------- building the agent command
@@ -403,8 +417,8 @@ async function api(method, path, body, { timeoutMs = 30_000 } = {}) {
             fail(EXIT.NO_SESSION, `${code}: ${message}`)
         }
         // An older app that does not know this command — the app has to be updated.
-        if (code === 'no_route') fail(1, `${code}: ${message}`, 'This command needs a newer CLI Manager (inbox: app 1.18+ · session folders, relations, --hand-to: app 1.21+ · checklist: app 1.24+ · fork: app 1.31+ · cron: app 1.34+).')
-        fail(1, `${code}: ${message}`)
+        if (code === 'no_route') fail(1, `${code}: ${message}`, 'This command needs a newer CLI Manager (inbox: app 1.18+ · session folders, relations, --hand-to: app 1.21+ · checklist: app 1.24+ · fork: app 1.31+ · cron: app 1.34+ · hosts: app 1.45+ · hosts add/edit/remove: app 1.47+).')
+        fail(1, `${code}: ${message}`, path.startsWith('/v1/hosts') ? HOST_CODE_HINTS[code] : undefined)
     }
     return payload
 }
@@ -412,6 +426,80 @@ async function api(method, path, body, { timeoutMs = 30_000 } = {}) {
 // ---------------------------------------------------------------- output
 
 const json = (value) => JSON.stringify(value, null, 1)
+
+// What the person can do when the app refuses a host call (decision 0021).
+const HOST_CODE_HINTS = {
+    added_by_user: 'The user added this host in Settings > Remote hosts — the API cannot change or delete it. Ask the user.',
+    host_disabled: 'This host is turned off in Settings > Remote hosts — the user has to turn it on (open sessions keep running).',
+    unknown_host: 'No such host in Settings > Remote hosts — see clim hosts.',
+    name_taken: 'A host with that name already exists — pick another name (clim hosts).',
+    bad_target: 'Not an ssh destination — use an alias, user@host or host:port (nothing that starts with "-", no shell characters).'
+}
+
+// ---------------------------------------------------------------- remote hosts (decisions 0018 · 0021)
+// Remote sessions came in app 1.43, the host list in 1.45, editing it over the API in 1.47. An older app ignores
+// --host and would run the command on THIS Mac, so the version is checked before the call.
+const REMOTE_MIN_APP = [1, 43, 0]
+const HOSTS_MIN_APP = [1, 45, 0]
+const HOST_EDIT_MIN_APP = [1, 47, 0]
+
+function versionBelow(version, min) {
+    const parts = String(version ?? '').split('.').map((n) => parseInt(n, 10) || 0)
+    for (let i = 0; i < min.length; i++) {
+        if ((parts[i] ?? 0) !== min[i]) return (parts[i] ?? 0) < min[i]
+    }
+    return false
+}
+
+async function apiNewer(method, path, min, body, options) {
+    const health = await api('GET', '/v1/health', undefined, { timeoutMs: 5_000 })
+    if (versionBelow(health?.version, min)) {
+        fail(1, `This command needs CLI Manager ${min.join('.')}+ — the app is ${health?.version ?? 'unknown'}.`, 'Update the app.')
+    }
+    return api(method, path, body, options)
+}
+
+function hostAccountText(account) {
+    if (!account || account.mode === 'none') return 'none'
+    if (account.mode === 'aswap') return 'follows aswap'
+    if (account.mode === 'fixed') return account.name ?? '?'
+    return String(account.mode)
+}
+
+function hostAccountBody(value) {
+    if (value === undefined) return undefined
+    const word = String(value).trim()
+    if (word === 'none') return { mode: 'none' }
+    if (word === 'aswap') return { mode: 'aswap' }
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(word)) fail(EXIT.USAGE, `--account is none, aswap or a token name ([A-Za-z0-9_-]): ${value}`)
+    return { mode: 'fixed', name: word }
+}
+
+/** Only the fields that were given — on edit, a field left out keeps its value. */
+function hostEditBody(flags) {
+    if (flags.on && flags.off) fail(EXIT.USAGE, '--on and --off cannot be used together.')
+    const body = {}
+    if (flags.name !== undefined) body.name = String(flags.name)
+    if (flags.target !== undefined) body.target = String(flags.target)
+    if (flags.folder !== undefined) body.defaultCwd = flags.folder === true ? '' : String(flags.folder)
+    const account = hostAccountBody(flags.account)
+    if (account) body.claudeAccount = account
+    if (flags.on) body.enabled = true
+    if (flags.off) body.enabled = false
+    return body
+}
+
+function hostLine(h) {
+    const by = h.addedBy === 'api' ? '  (added by API)' : ''
+    return `${h.enabled ? 'on ' : 'off'}  ${h.name}  ${h.target}${h.defaultCwd ? `  folder ${h.defaultCwd}` : ''}  Claude: ${hostAccountText(h.claudeAccount)}${by}\n`
+}
+
+/** The account a remote session got when it opened — `remote.claudeAccount` { via, name, note }. */
+function sessionAccountText(account) {
+    if (!account) return null
+    const via = account.via === 'aswap' ? ' (aswap)' : ''
+    return account.name ? `${account.name}${via}` : `none${account.note ? ` — ${account.note}` : ''}`
+}
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function printSession(session, extra = []) {
@@ -905,6 +993,15 @@ const commands = {
         if (flags.template && flags.command) fail(EXIT.USAGE, '--template and --command cannot be used together — if you use --command, drop --template (the command replaces the template).')
         if (flags.agent && (flags.template || flags.command)) fail(EXIT.USAGE, '--agent cannot be used with --template or --command — pass only one (--model attaches to all three).')
         if (flags.agent && !AGENT_BASE[flags.agent]) fail(EXIT.USAGE, `--agent must be one of ${Object.keys(AGENT_BASE).join(' · ')}: ${flags.agent}`)
+        const remoteHost = flags.host === undefined ? undefined : String(flags.host).trim()
+        if (flags['remote-cwd'] !== undefined && !remoteHost) fail(EXIT.USAGE, '--remote-cwd goes with --host.')
+        if (flags.host !== undefined) {
+            if (!remoteHost || remoteHost.startsWith('-')) fail(EXIT.USAGE, `--host is a Settings > Remote hosts name or an ssh alias: ${flags.host}`)
+            const health = await api('GET', '/v1/health', undefined, { timeoutMs: 5_000 })
+            if (versionBelow(health?.version, REMOTE_MIN_APP)) {
+                fail(EXIT.USAGE, `Remote sessions need CLI Manager ${REMOTE_MIN_APP.join('.')}+ — the app is ${health?.version ?? 'unknown'}. An older app ignores --host and runs the command on this Mac.`, 'Update the app or drop --host.')
+            }
+        }
 
         // Group folder. Automatic only with CLIM_AUTO_GROUP=1 (the opener's live sessions reach CLIM_GROUP_AT with this one);
         // --group <name> forces it for this open, --no-group turns it off. An explicit --session-folder always wins.
@@ -954,12 +1051,15 @@ const commands = {
             ...(flags['session-folder'] !== undefined ? { sessionFolder: String(flags['session-folder']) } : {}),
             // Temporary registration (app 1.12+): unregistered when its last session closes.
             // Turned on automatically for /tmp and scratch folders so they don't pile up in the sidebar.
-            ...(flags.ephemeral || (folder && isScratchPath(folder)) ? { ephemeral: true } : {})
+            ...(flags.ephemeral || (folder && isScratchPath(folder)) ? { ephemeral: true } : {}),
+            ...(remoteHost ? { host: remoteHost } : {}),
+            ...(remoteHost && flags['remote-cwd'] !== undefined ? { remoteCwd: String(flags['remote-cwd']) } : {})
         }
         // The first prompt is sent after the program starts, so the app holds the response longer.
         // A directly given agent command may start in a shell, so its prompt is typed by clim once the start-up screen is confirmed.
         const openBody = { ...body }
-        if (kind && body.command && body.prompt) delete openBody.prompt
+        // A remote session is the exception: the app types its first prompt once the agent's input box shows on the host.
+        if (kind && body.command && body.prompt && !remoteHost) delete openBody.prompt
         const result = await api('POST', '/v1/sessions', openBody, { timeoutMs: flags.prompt ? 120_000 : 40_000 })
 
         if (group) {
@@ -1012,6 +1112,10 @@ const commands = {
         if (result.terminalStarted === false) extra.push('  ! terminal not started — is the app window open?')
         const checkLabel = { started: '· started', retried: '· was stuck in the input box, sent Enter again → started', unconfirmed: '· could not confirm it started — check with clim read' }
         if (flags.prompt) extra.push(`  first prompt ${result.promptSent ? 'sent' : 'NOT sent'} ${promptCheck ? checkLabel[promptCheck] : ''}`.trimEnd())
+        const remote = result.session.remote
+        if (remote?.host) extra.push(`  remote   ${remote.host}:${remote.cwd ?? '~'}`)
+        const account = sessionAccountText(remote?.claudeAccount)
+        if (account) extra.push(`  Claude   ${account}`)
         if (result.note) extra.push(`  ! ${result.note}`)
         printSession(result.session, extra)
         if (result.session.awaitingInput) {
@@ -1282,6 +1386,70 @@ const commands = {
             const when = Number.isNaN(Date.parse(r.at)) ? r.at : new Date(r.at).toLocaleString('sv-SE').slice(0, 16)
             process.stdout.write(`${arrow} ${r.sessionId.slice(0, 8)}  ${KIND[r.kind] ?? r.kind}  ${r.name}  [${r.workspaceName}]  (${when})\n`)
         }
+    },
+
+    // Settings > Remote hosts (decision 0021): read and Check from app 1.45, add/edit/remove from 1.47 —
+    // the API changes and deletes only the hosts it added.
+    async hosts(positional, flags) {
+        const sub = positional[0]
+        if (sub === 'check') {
+            const name = positional.slice(1).join(' ').trim()
+            if (!name) fail(EXIT.USAGE, 'A host name is needed: clim hosts check <name>')
+            const result = await apiNewer('POST', `/v1/hosts/${encodeURIComponent(name)}/check`, HOSTS_MIN_APP, undefined, { timeoutMs: 40_000 })
+            if (flags.json) return process.stdout.write(json(result))
+            const c = result.check ?? {}
+            const h = result.host ?? {}
+            const ver = (v) => (v ? String(v) : 'none')
+            const login = c.claudeLogin === 'logged-in' ? `yes${c.claudeAuthMethod ? ` (${c.claudeAuthMethod})` : ''}`
+                : c.claudeLogin === 'logged-out' ? 'no (over ssh the macOS keychain is locked — use a token file)' : '?'
+            const lines = [
+                `host ${h.name ?? name}  (${h.target ?? h.destination ?? '?'})`,
+                `  connected ${c.connected ? 'yes' : `no${c.error ? ` — ${c.error}` : ''}`}`,
+                ...(c.connected ? [
+                    `  tmux      ${ver(c.tmux)}`,
+                    `  claude    ${ver(c.claude)}`,
+                    `  codex     ${ver(c.codex)}`,
+                    `  login     ${login}`,
+                    ...(Array.isArray(c.claudeTokens) && c.claudeTokens.length
+                        ? [`  tokens    ${c.claudeTokens.map((t) => `${t.name} ${t.loggedIn === true ? '✓' : t.loggedIn === false ? '✗' : '?'}`).join(' · ')}`]
+                        : [])
+                ] : []),
+                ...(c.tookMs !== undefined ? [`  took      ${c.tookMs}ms`] : [])
+            ]
+            process.stdout.write(lines.join('\n') + '\n')
+            if (!c.connected) process.exitCode = 1
+            return
+        }
+        if (sub === 'add') {
+            const [, name, target] = positional
+            if (!name || !target || positional.length > 3) fail(EXIT.USAGE, 'clim hosts add <name> <target> [--folder …] [--account none|aswap|<name>] [--off] — quote a name with spaces')
+            if (flags.name !== undefined || flags.target !== undefined || flags.on) fail(EXIT.USAGE, 'add takes the name and target as arguments (--name, --target and --on are for edit).')
+            const result = await apiNewer('POST', '/v1/hosts', HOST_EDIT_MIN_APP, { ...hostEditBody(flags), name, target })
+            if (flags.json) return process.stdout.write(json(result))
+            return process.stdout.write(`added: ${hostLine(result.host ?? result)}`)
+        }
+        if (sub === 'edit') {
+            const ref = positional.slice(1).join(' ').trim()
+            if (!ref) fail(EXIT.USAGE, 'clim hosts edit <name> [--name …] [--target …] [--folder …|--folder=] [--account …] [--on|--off]')
+            const body = hostEditBody(flags)
+            if (Object.keys(body).length === 0) fail(EXIT.USAGE, 'Nothing to change — give at least one of --name, --target, --folder, --account, --on, --off.')
+            const result = await apiNewer('POST', `/v1/hosts/${encodeURIComponent(ref)}`, HOST_EDIT_MIN_APP, body)
+            if (flags.json) return process.stdout.write(json(result))
+            return process.stdout.write(`changed: ${hostLine(result.host ?? result)}`)
+        }
+        if (sub === 'remove') {
+            const ref = positional.slice(1).join(' ').trim()
+            if (!ref) fail(EXIT.USAGE, 'clim hosts remove <name>')
+            const result = await apiNewer('DELETE', `/v1/hosts/${encodeURIComponent(ref)}`, HOST_EDIT_MIN_APP)
+            if (flags.json) return process.stdout.write(json(result))
+            return process.stdout.write(`removed: ${result.host?.name ?? ref} (open sessions keep running)\n`)
+        }
+        if (sub) fail(EXIT.USAGE, 'clim hosts [check|add|edit|remove] …')
+        const result = await apiNewer('GET', '/v1/hosts', HOSTS_MIN_APP)
+        if (flags.json) return process.stdout.write(json(result))
+        const hosts = result.hosts ?? []
+        if (hosts.length === 0) return process.stdout.write('No hosts yet — clim hosts add <name> <target>, or the user adds one in Settings > Remote hosts. (--host <ssh alias> works without a list.)\n')
+        for (const h of hosts) process.stdout.write(hostLine(h))
     },
 
     async fork(positional, flags) {
