@@ -34,7 +34,11 @@ const cases = [
     { ...base, network: ['https://example.com/path'] },
     { ...base, network: ['*.example.com'] },
     { ...base, network: Array.from({ length: 17 }, (_, i) => `h${i}.example.com`) },
-    { ...base, description: ` multi\n line \t text ${'x'.repeat(400)}` }
+    { ...base, description: ` multi\n line \t text ${'x'.repeat(400)}` },
+    { ...base, feedback: true },
+    { ...base, feedback: false },
+    { ...base, feedback: null },
+    { ...base, feedback: 'yes' }
 ]
 
 test('the rules match what the app documents', () => {
@@ -48,6 +52,14 @@ test('the rules match what the app documents', () => {
     assert.equal(versionSatisfies('1.39.1', '>=1.40.0'), false)
     assert.equal(versionSatisfies('2.0.0', '^1.40.0'), false)
     assert.match(parsePluginManifest('{').error, /not valid JSON/)
+})
+
+test('"feedback" is true, false or absent — the copy keeps it as null when absent', () => {
+    assert.equal(parsePluginManifest(JSON.stringify(base)).manifest.feedback, null)
+    assert.equal(parsePluginManifest(JSON.stringify(cases[24])).manifest.feedback, true)
+    assert.equal(parsePluginManifest(JSON.stringify(cases[25])).manifest.feedback, false)
+    assert.equal(parsePluginManifest(JSON.stringify(cases[26])).manifest.feedback, null)
+    assert.match(parsePluginManifest(JSON.stringify(cases[27])).error, /"feedback" must be true or false/)
 })
 
 // The copy must say what the app says. Runs only with CLIMANAGER_REPO=<a checkout of the app>.

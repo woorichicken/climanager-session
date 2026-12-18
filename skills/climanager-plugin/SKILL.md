@@ -48,6 +48,29 @@ node $P/check-plugin.mjs <folder> --run --call <method>[='{"json":1}']   # 0 pas
    diff before moving. That path copies the plugin folder only and runs no `npm install` or build — bundle anything you import
    from outside the folder.
 
+## Panel feedback — reading it and answering (app 1.48+)
+
+The person picks a spot in your panel with the speech-bubble button in the plugin's tab header (or your panel's own
+`window.climanager.feedback.open()`) and writes one line. One item = the spot (CSS selector and its text, plus a picture
+when the app could take one) + the person's words + the plugin's last 20 log lines at that moment + the time + the plugin
+version (folder or pinned commit). It is kept on this Mac only (`userData/plugin-feedback/<id>/`); the plugin folder and the
+panel cannot read it. A folder install has it on by default; a GitHub pin only when the manifest says `"feedback": true`
+(`false` turns it off). An agent reaches it through the Control API, so the API must be on (Settings > Agents). An app older
+than 1.48 answers 404 on these routes — `GET /v1/plugins` shows a `feedback` field when it is there.
+
+1. **List** — MCP `plugin_feedback_list({ plugin_id, open_only: true })`, or `GET /v1/plugins/<id>/feedback?open=1`. Find the
+   element in the panel code with `target.selector`, open the PNG at `capturePath` when there is one, read `log` for the error.
+2. **Say you took it** — `plugin_feedback_working({ plugin_id, feedback_id })` (REST `POST …/feedback/<fid>/working`). The
+   person's list shows "Agent working" with your session's name — it comes from the `X-Caller-Session` header, which `clim`
+   and the app's terminals send.
+3. **Fix it** — the panel or server code.
+4. **Restart** — a folder plugin runs where it is, so the Restart button on its row (or the tab header) starts the new code.
+   There is no API for Restart: ask the person, or run `check-plugin.mjs --run` first. Then read the log
+   (`plugin_log`, `GET /v1/plugins/<id>/log`) to see there is no new error.
+5. **Done** — `plugin_feedback_done({ plugin_id, feedback_id, note })` (REST `POST …/done` with `{ note }`). The note is one or
+   two lines on what you changed; it shows under the item in the person's list. If it is not right the person reopens it. A done
+   item cannot go back to working or done by itself — `409 feedback_done`.
+
 ## Rules
 
 - **The server has your rights.** Keep secrets in the server, never in the panel. List where data goes in `network` — the

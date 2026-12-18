@@ -98,8 +98,14 @@ export function parsePluginManifest(raw) {
         }
     }
 
+    let feedback = null
+    if (obj.feedback !== undefined && obj.feedback !== null) {
+        if (typeof obj.feedback !== 'boolean') return { error: '"feedback" must be true or false' }
+        feedback = obj.feedback
+    }
+
     return {
-        manifest: { id: obj.id, name, version, description: text(obj.description, MAX_DESCRIPTION) ?? '', requiresApp, server, panel, mentions, network }
+        manifest: { id: obj.id, name, version, description: text(obj.description, MAX_DESCRIPTION) ?? '', requiresApp, server, panel, mentions, network, feedback }
     }
 }
 
