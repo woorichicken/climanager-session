@@ -69,7 +69,7 @@ function withPolicy(prompt, flags) {
 async function apiSoft(method, path, body) {
     try {
         const { url, token } = discovery()
-        const response = await fetch(url + path, {
+        const response = await fetch(url + forwardPath(path), {
             method,
             headers: {
                 Authorization: `Bearer ${token}`,
@@ -130,6 +130,13 @@ async function moveIntoGroup(children, folderName) {
 
 const USAGE = `clim — drive CLI Manager sessions (AI Control API / REST)
 
+  clim --on <host> <command> …                  run one command against CLI Manager on another Mac (this Mac's app 1.53+; that Mac's app must be
+                                                running with the Control API on). <host> = an enabled Settings > Remote hosts entry (id, name or target)
+                                                — this Mac's API passes the call on over ssh. Anywhere on the line:
+                                                clim --on "Build box" crons · clim sessions --all --on "Build box"
+                                                A bare --on after the word hosts is the enable flag (hosts edit … --on): to forward hosts write
+                                                clim --on <host> hosts or --on=<host>.
+                                                Not open --host — that one has this Mac's app open a session in tmux on the other machine.
   clim doctor                                   API status, address, connectivity
   clim templates                                templates (name → command)
   clim workspaces [query]                       registered folders
@@ -203,12 +210,15 @@ const USAGE = `clim — drive CLI Manager sessions (AI Control API / REST)
                                                 into a "Group: <name>" folder — fewer than CLIM_GROUP_AT (5) only with --force
   clim hosts                                    Settings > Remote hosts — on/off · name · target · folder · Claude account · who added it (app 1.45+)
   clim hosts check <name>                       one ssh to the host (~25 s): connected · tmux · claude · codex · login · each token ✓/✗ (app 1.45+)
+                                                · app 1.49+: its CLI Manager version and whether it can take a session from this Mac
   clim hosts add <name> <target> [--folder <dir on host>] [--account none|aswap|<token name>] [--off]
                                                 add a host (app 1.47+). target: an ssh alias, user@host, host:port or user@host:port
   clim hosts edit <name> [--name <new>] [--target <t>] [--folder <dir>|--folder=] [--account …] [--on|--off]
-                                                change a host the API added (app 1.47+) — fields you leave out stay; --folder= clears the folder
-  clim hosts remove <name>                      delete a host the API added (app 1.47+). Hosts the user added in Settings
-                                                answer 403 added_by_user — ask the user. Open sessions are not touched.
+                                                change a host (app 1.47+) — fields you leave out stay; --folder= clears the folder.
+                                                App 1.48 and older: only hosts the API added (the rest answer 403 added_by_user)
+  clim hosts remove <name>                      delete a host (app 1.47+; 1.48 and older: only hosts the API added). Open sessions are not touched.
+  clim hosts add|edit … --cli-manager | --tmux  new sessions on that host run in the other Mac's CLI Manager (they survive this Mac being off) / in tmux (app 1.49+)
+  clim other-macs [on|off]                      read / switch this Mac's "Sessions from other Macs" (app 1.49+) — turn it on on the Mac that RECEIVES sessions
   clim relations <session>                      Related pairs — opened / first worked on / added by hand (app 1.21+; ones a person removed are hidden)
   clim fork [<session>] [options]               split a conversation into a new session, like the Chat view's Fork button (app 1.31+)
       Only when a person explicitly asks to split. No session = the current one (inside an app terminal).
@@ -225,6 +235,23 @@ const USAGE = `clim — drive CLI Manager sessions (AI Control API / REST)
       It is read only when a person ticks it or uses Mark all read (app 1.22+) — mark it yourself with inbox read once it is solved.
   clim inbox list [--unread]                    inbox requests (newest first)
   clim inbox read <request id>                  mark a request read (you solved it yourself — the login is done)
+
+  clim settings [<key>]                         read the app's settings — each key's value and open / locked / read-only (app 1.52+; the same values as Settings)
+  clim settings set <key>=<value> […]           change settings the way Settings > Save does — a value is JSON, or plain text when it is not JSON.
+                                                An object is merged one level deep, null puts the default back. If any key is locked or any value is
+                                                wrong nothing changes. Example: clim settings set newSessionView=terminal
+
+  clim notices [--session <session>]            the notices that apply to a session now (app 1.53+) — read them when you start and after the
+                                                conversation is compacted. Inside an app terminal that is your own session; the app records it as read
+                                                (--session does the same for that session — to look without marking, use notice list).
+                                                A notice is a situation a person set ("use the work account today") — act on it, do not reply to it.
+  clim notice new "<text>" [length] [who]       make a notice — the app types it once into each agent session of the target when that session is at rest
+      length: --days N (1 = today only, the default) · --until YYYY-MM-DD · --until-released
+      who:    --all · --to <session> (repeat or comma-separate) · --folder <session folder> · --tag <tag> (repeatable) · --role <lead|work|talk|watch>
+      Shell sessions are skipped; a session opened while the notice lasts gets it too.
+  clim notice list                              every notice and, per session, sent / waiting (why) / read — does not mark anything read
+  clim notice release <notice> [--to <session>…] [--text "<text>"]   end it now; only the --to sessions get a "[Notice released] …" line
+  clim notice rm <notice>                       delete the notice and its record (lines already typed stay)
 
   clim checklists [--done|--all] [--project <workspace>]   header checklists (default: unfinished, app 1.24+)
   clim checklist new "<title>" ["<item>"...] [--due YYYY-MM-DD] [--project <workspace>]
@@ -272,8 +299,11 @@ const FLAGS_WITH_VALUE = new Set([
     'prefix', 'interval', 'load-alert', 'idle-polls',
     'url', 'session', 'session-folder', 'hand-to', 'title', 'due', 'project', 'agent', 'model', 'effort', 'file',
     'message', 'turn', 'schedule', 'mode', 'cwd', 'loop', 'missed', 'within', 'group',
-    'host', 'remote-cwd', 'target', 'account'
+    'host', 'remote-cwd', 'target', 'account',
+    'until', 'days', 'to', 'text', 'tag', 'role'
 ])
+// Flags that may be given more than once — the values are collected into an array (`--to a --to b`).
+const REPEATABLE_FLAGS = new Set(['to', 'tag'])
 
 // ---------------------------------------------------------------- building the agent command
 // Which agent and model to open is built here so nobody has to hand-write the command each time.
@@ -337,7 +367,7 @@ function parseArgs(argv) {
         if (FLAGS_WITH_VALUE.has(name)) {
             const value = inline ?? argv[++i]
             if (value === undefined) fail(EXIT.USAGE, `--${name} needs a value.`)
-            flags[name] = value
+            flags[name] = REPEATABLE_FLAGS.has(name) ? [...(flags[name] ?? []), value] : value
         } else {
             flags[name] = true
         }
@@ -378,7 +408,7 @@ async function api(method, path, body, { timeoutMs = 30_000 } = {}) {
     const { url, token } = discovery()
     let response
     try {
-        response = await fetch(url + path, {
+        response = await fetch(url + forwardPath(path), {
             method,
             headers: {
                 Authorization: `Bearer ${token}`,
@@ -416,9 +446,17 @@ async function api(method, path, body, { timeoutMs = 30_000 } = {}) {
         if (code === 'disconnected' || code === 'not_controlled' || code === 'not_found') {
             fail(EXIT.NO_SESSION, `${code}: ${message}`)
         }
+        // --on passes the call to another Mac through /v1/hosts/<host>/api — an app older than 1.53 has no such route.
+        if (code === 'no_route' && forwardHost && String(message).includes('/v1/hosts/')) {
+            fail(1, `${code}: ${message}`, 'This Mac\'s CLI Manager does not know --on — update it to 1.53 or later.')
+        }
+        if (code === 'remote_redirect') {
+            const remoteStatus = payload?.error?.remoteStatus ?? payload?.remoteStatus
+            fail(1, `${code}: ${message}`, `The other Mac tried to send the call somewhere else; it was not followed (${remoteStatus ?? '?'}). Check that Mac's app version.`)
+        }
         // An older app that does not know this command — the app has to be updated.
-        if (code === 'no_route') fail(1, `${code}: ${message}`, 'This command needs a newer CLI Manager (inbox: app 1.18+ · session folders, relations, --hand-to: app 1.21+ · checklist: app 1.24+ · fork: app 1.31+ · cron: app 1.34+ · hosts: app 1.45+ · hosts add/edit/remove: app 1.47+).')
-        fail(1, `${code}: ${message}`, path.startsWith('/v1/hosts') ? HOST_CODE_HINTS[code] : undefined)
+        if (code === 'no_route') fail(1, `${code}: ${message}`, 'This command needs a newer CLI Manager (inbox: app 1.18+ · session folders, relations, --hand-to: app 1.21+ · checklist: app 1.24+ · fork: app 1.31+ · cron: app 1.34+ · hosts: app 1.45+ · hosts add/edit/remove: app 1.47+ · other-macs, --cli-manager: app 1.49+ · settings: app 1.52+ · notices, --on: app 1.53+).')
+        fail(1, `${code}: ${message}`, forwardHost || path.startsWith('/v1/hosts') ? HOST_CODE_HINTS[code] : undefined)
     }
     return payload
 }
@@ -429,12 +467,23 @@ const json = (value) => JSON.stringify(value, null, 1)
 
 // What the person can do when the app refuses a host call (decision 0021).
 const HOST_CODE_HINTS = {
-    added_by_user: 'The user added this host in Settings > Remote hosts — the API cannot change or delete it. Ask the user.',
+    added_by_user: 'This app (1.48 or older) cannot change or delete a host the user added in Settings > Remote hosts — update to 1.49+, or ask the user.',
     host_disabled: 'This host is turned off in Settings > Remote hosts — the user has to turn it on (open sessions keep running).',
     unknown_host: 'No such host in Settings > Remote hosts — see clim hosts.',
     name_taken: 'A host with that name already exists — pick another name (clim hosts).',
-    bad_target: 'Not an ssh destination — use an alias, user@host or host:port (nothing that starts with "-", no shell characters).'
+    bad_target: 'Not an ssh destination — use an alias, user@host or host:port (nothing that starts with "-", no shell characters).',
+    // clim --on <host> <command> (app 1.53+)
+    remote_api_off: 'CLI Manager is not running on that Mac, or its Control API is off (Settings > Agents) — turn it on there.',
+    ssh_failed: 'This Mac cannot ssh to that host — check it with: clim hosts check <name> (it must connect without a password).',
+    remote_token_rejected: 'That Mac refused the token in its own discovery file — restart CLI Manager there.',
+    remote_timeout: 'That Mac did not answer within 30 seconds — for a long wait, run clim inside a session on that Mac instead.',
+    forwarded_call: 'A call that came from another Mac is not passed on again — make it from the Mac that has the host in its list.'
 }
+
+// clim --on <host> <command> (app 1.53+): this Mac's API passes every call of the command to /v1/hosts/<host>/api on that Mac.
+// The version gates (apiNewer) then measure that Mac's app, not this one.
+let forwardHost = null
+const forwardPath = (path) => (forwardHost ? `/v1/hosts/${encodeURIComponent(forwardHost)}/api${path}` : path)
 
 // ---------------------------------------------------------------- remote hosts (decisions 0018 · 0021)
 // Remote sessions came in app 1.43, the host list in 1.45, editing it over the API in 1.47. An older app ignores
@@ -442,6 +491,12 @@ const HOST_CODE_HINTS = {
 const REMOTE_MIN_APP = [1, 43, 0]
 const HOSTS_MIN_APP = [1, 45, 0]
 const HOST_EDIT_MIN_APP = [1, 47, 0]
+// Sessions that run in the other Mac's CLI Manager (decision 0024) need 1.49: an older app does not know runsCliManager and
+// silently drops it, so the session would open in tmux — the version is checked before the call.
+const OTHER_MACS_MIN_APP = [1, 49, 0]
+// The settings API is in app 1.52; session notices in 1.53. Older apps answer no_route.
+const SETTINGS_MIN_APP = [1, 52, 0]
+const NOTICES_MIN_APP = [1, 53, 0]
 
 function versionBelow(version, min) {
     const parts = String(version ?? '').split('.').map((n) => parseInt(n, 10) || 0)
@@ -486,12 +541,31 @@ function hostEditBody(flags) {
     if (account) body.claudeAccount = account
     if (flags.on) body.enabled = true
     if (flags.off) body.enabled = false
+    if (flags['cli-manager'] && flags.tmux) fail(EXIT.USAGE, '--cli-manager and --tmux cannot be used together.')
+    if (flags['cli-manager']) body.runsCliManager = true
+    if (flags.tmux) body.runsCliManager = false
     return body
+}
+
+/** A body that carries runsCliManager needs app 1.49+ — an older app would drop it without a word. */
+function hostEditMin(body) {
+    return body.runsCliManager === undefined ? HOST_EDIT_MIN_APP : OTHER_MACS_MIN_APP
 }
 
 function hostLine(h) {
     const by = h.addedBy === 'api' ? '  (added by API)' : ''
-    return `${h.enabled ? 'on ' : 'off'}  ${h.name}  ${h.target}${h.defaultCwd ? `  folder ${h.defaultCwd}` : ''}  Claude: ${hostAccountText(h.claudeAccount)}${by}\n`
+    const runs = h.runsCliManager ? '  sessions: in that Mac\'s CLI Manager' : ''
+    return `${h.enabled ? 'on ' : 'off'}  ${h.name}  ${h.target}${h.defaultCwd ? `  folder ${h.defaultCwd}` : ''}  Claude: ${hostAccountText(h.claudeAccount)}${runs}${by}\n`
+}
+
+/** hosts check: what the other Mac's bridge answered to the probe — can it take a session from this Mac (decision 0024). */
+const CLI_MANAGER_SESSIONS_TEXT = {
+    ok: 'ready to take sessions from this Mac',
+    'no-daemon': 'not running there, or "Sessions from other Macs" is off on that Mac',
+    'daemon-too-old': 'an old version — update CLI Manager on that Mac',
+    unknown: 'an old version — update CLI Manager on that Mac',
+    refused: 'that Mac\'s terminal host refused',
+    'no-answer': 'that Mac\'s terminal host did not answer'
 }
 
 /** The account a remote session got when it opened — `remote.claudeAccount` { via, name, note }. */
@@ -910,6 +984,59 @@ function cronBody(flags) {
 }
 
 // ---------------------------------------------------------------- commands
+
+// ---------------------------------------------------------------- session notices (app 1.53+)
+
+/** --to a --to b,c → ['a','b','c'] (empty ones dropped). */
+function noticeList(value) {
+    const items = value === undefined ? [] : Array.isArray(value) ? value : [value]
+    return items.flatMap((v) => String(v).split(',')).map((v) => v.trim()).filter(Boolean)
+}
+
+async function noticeTarget(flags) {
+    const to = {}
+    if (flags.all) to.all = true
+    const sessions = []
+    for (const ref of noticeList(flags.to)) sessions.push(await resolveSession(ref))
+    if (sessions.length) to.sessions = sessions
+    if (flags.folder !== undefined && flags.folder !== true) to.folders = [String(flags.folder)]
+    const tags = noticeList(flags.tag)
+    if (tags.length) to.tags = tags
+    const roles = noticeList(flags.role)
+    if (roles.length) to.roles = roles
+    if (Object.keys(to).length === 0) fail(EXIT.USAGE, 'Say who gets it: --all · --to <session> · --folder <session folder> · --tag <tag> · --role <role>')
+    return to
+}
+
+/** How long it lasts — today only (--days 1) when nothing is given. */
+function noticeLength(flags) {
+    if (flags['until-released']) return { untilReleased: true }
+    if (flags.until !== undefined) return { until: String(flags.until) }
+    return { days: flags.days !== undefined ? Number(flags.days) : 1 }
+}
+
+async function resolveNotice(token) {
+    if (!token) fail(EXIT.USAGE, 'A notice id is needed (see: clim notice list).')
+    const { notices } = await apiNewer('GET', '/v1/notices', NOTICES_MIN_APP)
+    const matches = notices.filter((n) => n.id === token || n.id.startsWith(token))
+    if (matches.length === 0) fail(EXIT.NO_SESSION, `No such notice: ${token}`)
+    if (matches.length > 1) fail(EXIT.USAGE, `The prefix "${token}" fits ${matches.length} notices — write more of it.`)
+    return matches[0].id
+}
+
+const NOTICE_WAIT_WORDS = {
+    working: 'working', awaiting_input: 'a question is on screen', input_busy: 'text in the input box', starting: 'not ready yet',
+    no_agent: 'no agent running', not_running: 'no terminal', exited: 'the shell ended', remote_disconnected: 'host disconnected', failed: 'typing failed'
+}
+
+function noticeRowLabel(row) {
+    const when = row.at ? ` ${new Date(row.at).toTimeString().slice(0, 5)}` : ''
+    if (row.state === 'read') return `read${when}`
+    if (row.state === 'sent') return `sent${when}`
+    if (row.state === 'left') return `left in the input box${when}`
+    if (row.state === 'skipped') return 'skipped (shell)'
+    return `waiting · ${NOTICE_WAIT_WORDS[row.reason] ?? row.reason ?? 'soon'}`
+}
 
 const commands = {
     async policy(_positional, flags) {
@@ -1389,7 +1516,7 @@ const commands = {
     },
 
     // Settings > Remote hosts (decision 0021): read and Check from app 1.45, add/edit/remove from 1.47 —
-    // the API changes and deletes only the hosts it added.
+    // app 1.48 and older: the API changes and deletes only the hosts it added; 1.49+: any host.
     async hosts(positional, flags) {
         const sub = positional[0]
         if (sub === 'check') {
@@ -1405,6 +1532,9 @@ const commands = {
             const lines = [
                 `host ${h.name ?? name}  (${h.target ?? h.destination ?? '?'})`,
                 `  connected ${c.connected ? 'yes' : `no${c.error ? ` — ${c.error}` : ''}`}`,
+                ...(c.connected && c.cliManager !== undefined
+                    ? [`  CLI Manager ${c.cliManager === null ? 'none' : `${c.cliManager} · ${CLI_MANAGER_SESSIONS_TEXT[c.cliManagerSessions] ?? CLI_MANAGER_SESSIONS_TEXT.unknown}`}`]
+                    : []),
                 ...(c.connected ? [
                     `  tmux      ${ver(c.tmux)}`,
                     `  claude    ${ver(c.claude)}`,
@@ -1422,18 +1552,19 @@ const commands = {
         }
         if (sub === 'add') {
             const [, name, target] = positional
-            if (!name || !target || positional.length > 3) fail(EXIT.USAGE, 'clim hosts add <name> <target> [--folder …] [--account none|aswap|<name>] [--off] — quote a name with spaces')
+            if (!name || !target || positional.length > 3) fail(EXIT.USAGE, 'clim hosts add <name> <target> [--folder …] [--account none|aswap|<name>] [--off] [--cli-manager] — quote a name with spaces')
             if (flags.name !== undefined || flags.target !== undefined || flags.on) fail(EXIT.USAGE, 'add takes the name and target as arguments (--name, --target and --on are for edit).')
-            const result = await apiNewer('POST', '/v1/hosts', HOST_EDIT_MIN_APP, { ...hostEditBody(flags), name, target })
+            const body = { ...hostEditBody(flags), name, target }
+            const result = await apiNewer('POST', '/v1/hosts', hostEditMin(body), body)
             if (flags.json) return process.stdout.write(json(result))
             return process.stdout.write(`added: ${hostLine(result.host ?? result)}`)
         }
         if (sub === 'edit') {
             const ref = positional.slice(1).join(' ').trim()
-            if (!ref) fail(EXIT.USAGE, 'clim hosts edit <name> [--name …] [--target …] [--folder …|--folder=] [--account …] [--on|--off]')
+            if (!ref) fail(EXIT.USAGE, 'clim hosts edit <name> [--name …] [--target …] [--folder …|--folder=] [--account …] [--on|--off] [--cli-manager|--tmux]')
             const body = hostEditBody(flags)
-            if (Object.keys(body).length === 0) fail(EXIT.USAGE, 'Nothing to change — give at least one of --name, --target, --folder, --account, --on, --off.')
-            const result = await apiNewer('POST', `/v1/hosts/${encodeURIComponent(ref)}`, HOST_EDIT_MIN_APP, body)
+            if (Object.keys(body).length === 0) fail(EXIT.USAGE, 'Nothing to change — give at least one of --name, --target, --folder, --account, --on, --off, --cli-manager, --tmux.')
+            const result = await apiNewer('POST', `/v1/hosts/${encodeURIComponent(ref)}`, hostEditMin(body), body)
             if (flags.json) return process.stdout.write(json(result))
             return process.stdout.write(`changed: ${hostLine(result.host ?? result)}`)
         }
@@ -1450,6 +1581,114 @@ const commands = {
         const hosts = result.hosts ?? []
         if (hosts.length === 0) return process.stdout.write('No hosts yet — clim hosts add <name> <target>, or the user adds one in Settings > Remote hosts. (--host <ssh alias> works without a list.)\n')
         for (const h of hosts) process.stdout.write(hostLine(h))
+    },
+
+    // This Mac's "Sessions from other Macs" (decision 0024, app 1.49+) — when it is on, another Mac can open sessions in this Mac's CLI Manager over ssh.
+    async 'other-macs'(positional, flags) {
+        const word = positional[0]
+        if (word !== undefined && word !== 'on' && word !== 'off') fail(EXIT.USAGE, 'clim other-macs [on|off] — without a word it only reads the current value')
+        const result = word === undefined
+            ? await apiNewer('GET', '/v1/sessions-from-other-macs', OTHER_MACS_MIN_APP)
+            : await apiNewer('POST', '/v1/sessions-from-other-macs', OTHER_MACS_MIN_APP, { enabled: word === 'on' })
+        if (flags.json) return process.stdout.write(json(result))
+        process.stdout.write(result.enabled
+            ? 'Sessions from other Macs: on — this Mac\'s CLI Manager takes sessions that other Macs open (a "From other Macs" folder). Keep the app running.\n'
+            : 'Sessions from other Macs: off — sessions that are already running there stay.\n')
+    },
+
+    // The app's settings (app 1.52+) — GET gives each key's value and access; set sends one PATCH (all keys or none).
+    async settings(positional, flags) {
+        const [first, ...pairs] = positional
+        if (first === 'set') {
+            if (pairs.length === 0) fail(EXIT.USAGE, 'clim settings set <key>=<value> […] — a value is JSON, or plain text when it is not JSON')
+            const patch = {}
+            for (const pair of pairs) {
+                const at = pair.indexOf('=')
+                if (at <= 0) fail(EXIT.USAGE, `Not in key=value form: ${pair}`)
+                const raw = pair.slice(at + 1)
+                let value
+                try { value = JSON.parse(raw) } catch { value = raw }
+                patch[pair.slice(0, at)] = value
+            }
+            const result = await apiNewer('PATCH', '/v1/settings', SETTINGS_MIN_APP, patch)
+            if (flags.json) return process.stdout.write(json(result))
+            const changed = result.changed ?? []
+            process.stdout.write(changed.length === 0 ? 'Nothing changed — already that value.\n' : `Changed: ${changed.join(', ')}\n`)
+            for (const key of changed) process.stdout.write(`  ${key} = ${JSON.stringify(result.settings?.[key])}\n`)
+            return
+        }
+        const result = await apiNewer('GET', '/v1/settings', SETTINGS_MIN_APP)
+        const keys = result.keys ?? {}
+        if (first !== undefined && !(first in keys)) {
+            const own = (result.elsewhere ?? []).find((e) => e.name === first)
+            if (own) fail(EXIT.USAGE, `"${first}" has its own route: ${own.path} (${own.setting ?? first})`)
+            fail(EXIT.USAGE, `No such setting: ${first}`, `Settings: ${Object.keys(keys).join(' ')}`)
+        }
+        if (flags.json) return process.stdout.write(json(first === undefined ? result : { key: first, value: result.settings?.[first], ...keys[first] }))
+        for (const key of first === undefined ? Object.keys(keys) : [first]) {
+            const rule = keys[key] ?? {}
+            // An open key can hold fields the API may not change (lockedFields: { field: reason }); a locked or read-only key has one reason.
+            const lockedFields = Object.keys(rule.lockedFields ?? {})
+            const tag = rule.access !== 'open' ? ` [${rule.access}]` : lockedFields.length ? ` [open; not: ${lockedFields.join(', ')}]` : ''
+            let value = JSON.stringify(result.settings?.[key])
+            if (first === undefined && value && value.length > 100) value = `${value.slice(0, 97)}…`
+            process.stdout.write(`${key}${tag} = ${value}\n`)
+            if (first !== undefined && rule.reason) process.stdout.write(`  why: ${rule.reason}\n`)
+            if (first !== undefined) for (const [field, why] of Object.entries(rule.lockedFields ?? {})) process.stdout.write(`  ${field} is locked: ${why}\n`)
+        }
+        if (first === undefined && Array.isArray(result.elsewhere) && result.elsewhere.length) {
+            process.stdout.write('\nSettings with their own route (not changed here):\n')
+            for (const e of result.elsewhere) process.stdout.write(`  ${e.setting ?? e.name} — ${e.path}\n`)
+        }
+    },
+
+    async notices(positional, flags) {
+        const session = flags.session ? await resolveSession(String(flags.session)) : process.env.CLIMANAGER_SESSION_ID
+        if (!session) fail(EXIT.USAGE, 'Which session\'s notices? Outside a CLI Manager terminal pass --session <session>.', 'All notices: clim notice list.')
+        const result = await apiNewer('GET', flags.session ? `/v1/notices?session=${encodeURIComponent(session)}` : '/v1/notices?mine=1', NOTICES_MIN_APP)
+        if (flags.json) return process.stdout.write(json(result))
+        if (result.notices.length === 0) return process.stdout.write('No notice applies to this session now.\n')
+        for (const n of result.notices) process.stdout.write(`${n.prefix} ${n.text}\n`)
+    },
+
+    async notice(positional, flags) {
+        const [sub, ...rest] = positional
+        if (sub === 'new') {
+            const text = rest.join(' ').trim()
+            if (!text) fail(EXIT.USAGE, 'The notice text is needed: clim notice new "<text>" --all')
+            const lengths = [flags.days !== undefined, flags.until !== undefined, flags['until-released'] === true].filter(Boolean).length
+            if (lengths > 1) fail(EXIT.USAGE, 'Give only one of --days, --until, --until-released.')
+            const body = { text, to: await noticeTarget(flags), ...noticeLength(flags) }
+            const result = await apiNewer('POST', '/v1/notices', NOTICES_MIN_APP, body)
+            if (flags.json) return process.stdout.write(json(result))
+            const n = result.notice
+            const agents = n.sessions.filter((s) => s.state !== 'skipped').length
+            return process.stdout.write(`Notice made: ${n.id.slice(0, 8)}  ${n.prefix} ${n.text}\n  for ${n.targetLabel} — typed once into ${agents} agent session(s) when they are at rest (check with: clim notice list)\n`)
+        }
+        if (sub === 'list') {
+            const result = await apiNewer('GET', '/v1/notices', NOTICES_MIN_APP)
+            if (flags.json) return process.stdout.write(json(result))
+            if (result.notices.length === 0) return process.stdout.write('No notices.\n')
+            for (const n of result.notices) {
+                process.stdout.write(`${n.id.slice(0, 8)}  ${n.status.padEnd(8)}  ${n.prefix} ${n.text}  (${n.targetLabel})\n`)
+                for (const row of n.sessions) process.stdout.write(`    ${noticeRowLabel(row).padEnd(28)} ${row.name}  (${row.workspaceName})\n`)
+            }
+            return
+        }
+        if (sub === 'release' || sub === 'rm') {
+            const id = await resolveNotice(rest[0])
+            if (sub === 'rm') {
+                const result = await apiNewer('DELETE', `/v1/notices/${id}`, NOTICES_MIN_APP)
+                if (flags.json) return process.stdout.write(json(result))
+                return process.stdout.write(`Notice deleted: ${id.slice(0, 8)}\n`)
+            }
+            const sessions = []
+            for (const ref of noticeList(flags.to)) sessions.push(await resolveSession(ref))
+            const result = await apiNewer('POST', `/v1/notices/${id}/release`, NOTICES_MIN_APP, { sessions, ...(flags.text ? { text: String(flags.text) } : {}) })
+            if (flags.json) return process.stdout.write(json(result))
+            return process.stdout.write(`Notice ended: ${id.slice(0, 8)}${sessions.length ? ` — the release line goes into ${sessions.length} session(s) when they are at rest` : ' — no session gets a line'}\n`)
+        }
+        fail(EXIT.USAGE, 'clim notice new|list|release|rm — see clim help')
     },
 
     async fork(positional, flags) {
@@ -1670,7 +1909,24 @@ const commands = {
 
 // ---------------------------------------------------------------- entry
 
-const [, , rawCommand, ...rest] = process.argv
+// --on is taken out wherever it stands: left in, a command would read it as an unknown boolean and quietly run on this Mac.
+// After the command word hosts a bare --on is the enable flag (hosts edit … --on); --on=<host> still forwards there.
+const argv = process.argv.slice(2)
+let commandWord = null
+for (let i = 0; i < argv.length; i++) {
+    if (argv[i] !== '--on' && !argv[i].startsWith('--on=')) {
+        if (!argv[i].startsWith('-')) commandWord ??= argv[i]
+        continue
+    }
+    if (argv[i] === '--on' && commandWord === 'hosts') continue
+    const [flag] = argv.splice(i, 1)
+    const value = flag.startsWith('--on=') ? flag.slice('--on='.length) : argv.splice(i, 1)[0]
+    if (!value || value.startsWith('-')) fail(EXIT.USAGE, '--on needs the name of a Settings > Remote hosts entry: clim --on "Build box" <command>')
+    if (forwardHost !== null && forwardHost !== value) fail(EXIT.USAGE, '--on can be given once.')
+    forwardHost = value
+    i--
+}
+const [rawCommand, ...rest] = argv
 if (!rawCommand || rawCommand === '--help' || rawCommand === '-h' || rawCommand === 'help') {
     process.stdout.write(USAGE + '\n')
     process.exit(rawCommand ? EXIT.OK : EXIT.USAGE)

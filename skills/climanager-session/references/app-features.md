@@ -149,9 +149,96 @@ clim open ~/proj --host build-box --remote-cwd ~/work/app --command sh       # a
 - **Editing the list (app 1.47+)**: `clim hosts add <name> <target> [--folder <dir>] [--account none|aswap|<token name>] [--off]`,
   `clim hosts edit <name> [--name …] [--target …] [--folder …|--folder=] [--account …] [--on|--off]`, `clim hosts remove <name>`.
   The target is an ssh alias, `user@host`, `host:port` or `user@host:port`, with the same checks as Settings (nothing that
-  starts with `-`, no shell characters). The API changes and deletes **only the hosts it added** — they show *Added by API*
-  in Settings; a host the user added answers `403 added_by_user`, so ask the user. Turning a host off or deleting it never
-  touches open sessions; it only stops new ones (`409 host_disabled`).
+  starts with `-`, no shell characters). Hosts the API added show *Added by API* in Settings. **App 1.48 and older change and
+  delete only those**: a host the user added answers `403 added_by_user`, so ask the user or update the app. **App 1.49+ edits and
+  deletes any host.** Turning a host off or deleting it never touches open sessions; it only stops new ones (`409 host_disabled`).
 - Before 1.43 the app ignores `--host` and would run the command on this Mac, so `clim` checks the version first.
 - Not on remote sessions yet: Reply in thread, attachments, `@` files and file links (they would read this Mac's files).
   The `/` menu shows the host's own skills and commands.
+
+## Sessions in the other Mac's CLI Manager (app 1.49+)
+
+By default a remote session runs in tmux on the other machine and this Mac's app shows it. With **Sessions from other Macs**
+the session instead runs in the **other Mac's own CLI Manager**, so it stays when the sending Mac sleeps or is switched off.
+
+```bash
+clim other-macs on                         # on the Mac that RECEIVES sessions — off by default; read only without a word
+clim hosts edit "Build box" --cli-manager  # on the Mac that SENDS — new sessions for this host go to that Mac's CLI Manager (--tmux goes back)
+clim hosts check "Build box"               # adds a line: that Mac's CLI Manager version and whether it can take a session from here
+```
+
+- `--cli-manager` / `--tmux` also work on `hosts add`. Both together is a usage error.
+- The check line says `ready` when it can. Otherwise: the app is not running there or the switch is off on that Mac (`no-daemon`),
+  or that Mac's CLI Manager is too old (update it), or its terminal host refused or did not answer.
+- Turning the switch off leaves sessions that already run there as they are; it only stops new ones.
+- An older app drops `--cli-manager` without a word, so `clim` checks the version first.
+
+## One command on another Mac — `--on` (app 1.53+)
+
+`clim --on <host> <command> …` passes **one call** to the Control API of CLI Manager on another Mac. Nothing is opened: this
+Mac's app runs ssh and asks that Mac's app. `open --host` is different — it has this Mac's app open a session in tmux on the
+other machine.
+
+```bash
+clim --on "Build box" crons                # that Mac's Autocron jobs
+clim sessions --all --on "Build box"       # --on may stand anywhere on the line
+clim --on "Build box" notice list          # the version gate measures THAT Mac's app, not this one
+```
+
+- `<host>` is an **enabled** Settings > Remote hosts entry — its id, name or target. A bare ssh alias that is not in the list is
+  refused (`unknown_host`), unlike `open --host`.
+- The other Mac needs CLI Manager running with its Control API on. Only **this** Mac's app needs 1.53+ (it does the passing on);
+  the command itself needs the version it always needs, measured on the other Mac's app.
+- After the word `hosts` a bare `--on` is the enable flag (`hosts edit … --on`). To forward `hosts` write `clim --on <host> hosts`
+  or `clim hosts --on=<host>`.
+- Refusals and what to do: `remote_api_off` (app not running there or its API is off — turn it on there) · `ssh_failed`
+  (`clim hosts check <name>`; it must connect without a password) · `remote_token_rejected` (restart the app there) ·
+  `remote_timeout` (30 seconds — for a long `wait`, run clim in a session on that Mac) · `forwarded_call` (a call that came
+  from another Mac is not passed on again — call that host from a Mac that lists it) · `remote_redirect` (the other Mac tried
+  to send the call elsewhere; it was not followed — check its app version) · `host_disabled` · `unknown_host`.
+- A call is limited to the other Mac's REST routes; `clim wait` and other long calls hit the 30-second limit.
+
+## App settings (app 1.52+)
+
+```bash
+clim settings                              # every key: value, and open / locked / read-only
+clim settings controlApi                   # one key, with the reason when it is locked
+clim settings set newSessionView=terminal portFilter='{"enabled":false}'
+```
+
+- The values are the ones Settings shows, and a change goes through the same path as Settings > Save, so open windows follow.
+- A value is JSON; when it is not valid JSON it is sent as text. An object is merged one level deep; `null` puts the default back.
+- **All or nothing**: if one key is locked, unknown or has a bad value, nothing in the call changes (exit 1 with the app's message).
+- `locked` and `read-only` keys carry a reason (for example anything that would open a server beyond this Mac). An `open` key can
+  still have locked fields — `clim settings <key>` lists them (the API's own on/off and port, for instance).
+- Some settings have their own route and are listed at the end (the remote hosts, sessions from other Macs, the Claude account on
+  this Mac); `settings set` refuses them and names the route — use `hosts` and `other-macs` for those.
+
+## Session notices (app 1.53+)
+
+A notice is a situation a person sets for several sessions at once — "use the work account today", "do not push until the
+release is cut". The app types it **once** into each target **agent** session when that session is at rest (not working, no
+question on screen, nothing in the input box), as one line `[Notice · until MM-DD] <text>` plus a reminder that no reply is needed.
+Shell sessions are skipped, and a session opened while the notice lasts gets it too.
+
+```bash
+clim notice new "Use the work account for everything today" --all
+clim notice new "Hold pushes until the release is cut" --tag release --role work --until 2026-12-24
+clim notice new "Docs only for now" --to <session> --to <session> --days 3
+clim notice list                           # per session: sent · waiting (why) · read — does not mark anything read
+clim notice release <notice> --to <session> --text "Back to normal"   # end it now; only the --to sessions get a release line
+clim notice rm <notice>                    # delete it and its record (lines already typed stay)
+clim notices                               # the notices that apply to THIS session now
+```
+
+- Who: `--all`, `--to <session>` (repeat or comma-separate), `--folder <session folder>`, `--tag <tag>` (repeatable), `--role <lead|work|talk|watch>`.
+  Tags and roles are the labels a session carries (app 1.38+). Give at least one; with none nothing is sent.
+- How long: `--days N` (1 = today only, the default), `--until YYYY-MM-DD`, or `--until-released`. Give only one.
+- **Read yours at the start of a session and after the conversation is compacted** with `clim notices` — inside a CLI Manager
+  terminal it is your own session. The app records the session as having read them; `--session <session>` does the same for that
+  session, so to look without marking use `notice list`. Treat a `[Notice · …]` line that arrives as input the same way: act on
+  it, do not answer it.
+- To make this automatic, add one line to your session policy file (`prompts/session-policy.example.md`), for example:
+  "At the start and after a compaction, run `clim notices` and follow what it says; a line that begins `[Notice` is a notice, not a question."
+- An app older than 1.53 has no `/v1/notices`, so `clim` stops before the call and names the version.
+

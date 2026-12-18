@@ -420,7 +420,8 @@ function startRoutedApi(routes) {
         req.on('data', (chunk) => (raw += chunk));
         req.on('end', () => {
             const url = new URL(req.url, 'http://127.0.0.1');
-            requests.push({ method: req.method, path: url.pathname, search: url.search, body: raw ? JSON.parse(raw) : null });
+            const body = raw ? JSON.parse(raw) : null;
+            requests.push({ method: req.method, path: url.pathname, search: url.search, caller: req.headers['x-caller-session'] ?? null, body });
             res.setHeader('content-type', 'application/json');
             const key = `${req.method} ${url.pathname}`;
             const answer = routes[key];
@@ -428,7 +429,7 @@ function startRoutedApi(routes) {
                 res.statusCode = 404;
                 return res.end(JSON.stringify({ error: { code: 'not_found', message: key } }));
             }
-            const value = typeof answer === 'function' ? answer() : answer;
+            const value = typeof answer === 'function' ? answer(body) : answer;
             // { __status, body } stands in for an error answer (403 added_by_user and the like)
             if (value && value.__status) {
                 res.statusCode = value.__status;
@@ -1367,7 +1368,7 @@ test('hosts add · edit · remove: bodies carry only the given fields; a host th
     owned = false;
     const denied = await runClim(['hosts', 'remove', 'Build box'], api.url);
     assert.equal(denied.status, 1);
-    assert.match(denied.stderr, /added this host in Settings/);
+    assert.match(denied.stderr, /1\.49\+/);
 });
 
 test('hosts add · open --host: an older app stops before the call', async (t) => {
@@ -1396,4 +1397,383 @@ test('open --host: sends host and remoteCwd and prints the remote and the accoun
     assert.match(r.stdout, /remote {3}build-box:~\/app/);
     assert.match(r.stdout, /Claude {3}work \(aswap\)/);
     assert.equal((await runClim(['open', '/tmp/x', '--remote-cwd', '~/a'], api.url)).status, 2);
+});
+
+// ---------------------------------------------------------------- other Macs · settings · notices · --on
+
+const health149 = { app: 'CLI Manager', version: '1.49.0' };
+
+// runClim removes CLIMANAGER_SESSION_ID from the environment; the notice tests need to set it, as an app terminal does.
+function runClimInSession(args, apiUrl, sessionId) {
+    const env = { ...process.env, CLIM_URL: apiUrl, CLIM_TOKEN: 'test-token', CLIM_POLICY_FILE: '/nonexistent/policy.md' };
+    delete env.CLIMANAGER_SESSION_ID;
+    if (sessionId) env.CLIMANAGER_SESSION_ID = sessionId;
+    return new Promise((resolve) => {
+        execFile(process.execPath, [CLIM, ...args], { env, encoding: 'utf8' }, (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout, stderr }));
+    });
+}
+
+test('other-macs: no word reads · on/off POST {enabled} · app 1.48 is stopped before the call · another word is a usage error', async (t) => {
+    let enabled = false;
+    const api = await startRoutedApi({
+        'GET /v1/health': health149,
+        'GET /v1/sessions-from-other-macs': () => ({ enabled }),
+        'POST /v1/sessions-from-other-macs': () => {
+            enabled = !enabled;
+            return { enabled };
+        }
+    });
+    t.after(api.close);
+    assert.match((await runClim(['other-macs'], api.url)).stdout, /off/);
+    const on = await runClim(['other-macs', 'on'], api.url);
+    assert.equal(on.status, 0, on.stderr);
+    assert.match(on.stdout, /: on/);
+    assert.deepEqual(api.requests.filter((q) => q.method === 'POST').map((q) => q.body), [{ enabled: true }]);
+    await runClim(['other-macs', 'off'], api.url);
+    assert.deepEqual(api.requests.filter((q) => q.method === 'POST').at(-1).body, { enabled: false });
+    assert.equal((await runClim(['other-macs', 'maybe'], api.url)).status, 2);
+
+    const old = await startRoutedApi({ 'GET /v1/health': { version: '1.48.0' } });
+    t.after(old.close);
+    const refused = await runClim(['other-macs', 'on'], old.url);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /1\.49\.0\+/);
+    assert.equal(old.requests.filter((q) => q.method === 'POST').length, 0);
+});
+
+test('hosts add|edit --cli-manager / --tmux: send runsCliManager and need app 1.49 · both together is a usage error · list and check show CLI Manager', async (t) => {
+    const hostAnswer = (body) => ({ host: { id: 'h9', name: 'Mini', target: 'mini', enabled: true, claudeAccount: { mode: 'none' }, addedBy: 'api', runsCliManager: body.runsCliManager === true } });
+    const api = await startRoutedApi({
+        'GET /v1/health': health149,
+        'POST /v1/hosts': hostAnswer,
+        'POST /v1/hosts/Mini': hostAnswer,
+        'POST /v1/hosts/Mini/check': () => ({
+            host: { id: 'h9', name: 'Mini', target: 'mini' },
+            check: { connected: true, cliManager: '1.49.0', cliManagerSessions: 'no-daemon', tmux: null, claude: '2.1.336', codex: null, claudeLogin: 'logged-in', tookMs: 800 }
+        })
+    });
+    t.after(api.close);
+    const added = await runClim(['hosts', 'add', 'Mini', 'mini', '--cli-manager'], api.url);
+    assert.equal(added.status, 0, added.stderr);
+    assert.match(added.stdout, /sessions: in that Mac's CLI Manager/);
+    assert.equal(api.requests.find((q) => q.method === 'POST' && q.path === '/v1/hosts').body.runsCliManager, true);
+    await runClim(['hosts', 'edit', 'Mini', '--tmux'], api.url);
+    assert.equal(api.requests.filter((q) => q.path === '/v1/hosts/Mini').at(-1).body.runsCliManager, false);
+    assert.equal((await runClim(['hosts', 'edit', 'Mini', '--cli-manager', '--tmux'], api.url)).status, 2);
+    const check = await runClim(['hosts', 'check', 'Mini'], api.url);
+    assert.match(check.stdout, /CLI Manager 1\.49\.0 · not running there, or "Sessions from other Macs" is off on that Mac/);
+
+    // An older app drops runsCliManager without a word, so it is stopped before the call — an add without that field only needs 1.47.
+    const old = await startRoutedApi({ 'GET /v1/health': health147, 'POST /v1/hosts': (body) => ({ host: { name: body.name, target: body.target, enabled: true } }) });
+    t.after(old.close);
+    assert.equal((await runClim(['hosts', 'add', 'Mini', 'mini', '--cli-manager'], old.url)).status, 1);
+    assert.equal(old.requests.filter((q) => q.method === 'POST').length, 0);
+    assert.equal((await runClim(['hosts', 'add', 'Mini', 'mini'], old.url)).status, 0);
+});
+
+test('hosts edit·remove on app 1.49+ reach a host the user added; on 1.48 the 403 says to update', async (t) => {
+    let appIsOld = false;
+    const refuse = () => ({ __status: 403, body: { error: { code: 'added_by_user', message: 'added in Settings' } } });
+    const api = await startRoutedApi({
+        'GET /v1/health': () => ({ version: appIsOld ? '1.48.0' : '1.49.0' }),
+        'POST /v1/hosts/Lab': () => (appIsOld ? refuse() : { host: { id: 'h2', name: 'Lab', target: 'lab', enabled: false, addedBy: 'user' } }),
+        'DELETE /v1/hosts/Lab': () => (appIsOld ? refuse() : { removed: true, host: { name: 'Lab' } })
+    });
+    t.after(api.close);
+    assert.equal((await runClim(['hosts', 'edit', 'Lab', '--off'], api.url)).status, 0);
+    assert.equal((await runClim(['hosts', 'remove', 'Lab'], api.url)).status, 0);
+    appIsOld = true;
+    const denied = await runClim(['hosts', 'remove', 'Lab'], api.url);
+    assert.equal(denied.status, 1);
+    assert.match(denied.stderr, /update to 1\.49\+/);
+});
+
+test('settings: GET prints values with open/locked marks and the locked fields of an open key · set is one PATCH (JSON, else text) · a locked key exits 1 · app 1.51 is stopped before the call', async (t) => {
+    const keys = {
+        newSessionView: { access: 'open' },
+        phone: { access: 'locked', reason: 'it would open a server beyond this Mac' },
+        controlApi: { access: 'open', lockedFields: { enabled: 'The API would turn itself off', port: 'The API would move itself' } },
+        portFilter: { access: 'open' }
+    };
+    const settings = { newSessionView: null, phone: { enabled: false }, controlApi: { enabled: true, port: 47821 }, portFilter: { enabled: true, minPort: 3000 } };
+    const api = await startRoutedApi({
+        'GET /v1/health': { version: '1.52.0' },
+        'GET /v1/settings': { settings, keys, elsewhere: [{ name: 'remoteHosts', setting: 'Settings > Remote hosts', path: '/v1/hosts' }] },
+        'PATCH /v1/settings': (body) =>
+            'phone' in body
+                ? { __status: 403, body: { error: { code: 'setting_locked', message: 'phone is locked' } } }
+                : { settings: { ...settings, ...body }, keys, changed: Object.keys(body) }
+    });
+    t.after(api.close);
+    const list = await runClim(['settings'], api.url);
+    assert.equal(list.status, 0, list.stderr);
+    assert.match(list.stdout, /phone \[locked\]/);
+    assert.match(list.stdout, /controlApi \[open; not: enabled, port\] = /);
+    assert.match(list.stdout, /newSessionView = null/);
+    assert.match(list.stdout, /\/v1\/hosts/);
+    assert.match((await runClim(['settings', 'phone'], api.url)).stdout, /why: it would open a server beyond this Mac/);
+    assert.match((await runClim(['settings', 'controlApi'], api.url)).stdout, /enabled is locked: The API would turn itself off/);
+    const own = await runClim(['settings', 'remoteHosts'], api.url);
+    assert.equal(own.status, 2);
+    assert.match(own.stderr, /own route: \/v1\/hosts/);
+    assert.equal((await runClim(['settings', 'nope'], api.url)).status, 2);
+
+    const set = await runClim(['settings', 'set', 'newSessionView=terminal', 'portFilter={"enabled":false}'], api.url);
+    assert.equal(set.status, 0, set.stderr);
+    assert.match(set.stdout, /Changed: newSessionView, portFilter/);
+    assert.deepEqual(api.requests.filter((q) => q.method === 'PATCH').map((q) => q.body), [{ newSessionView: 'terminal', portFilter: { enabled: false } }]);
+    assert.equal((await runClim(['settings', 'set', 'phone=null'], api.url)).status, 1);
+    assert.equal((await runClim(['settings', 'set', 'noequals'], api.url)).status, 2);
+
+    const old = await startRoutedApi({ 'GET /v1/health': { version: '1.51.0' } });
+    t.after(old.close);
+    const refused = await runClim(['settings'], old.url);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /1\.52\.0\+/);
+    assert.equal(old.requests.filter((q) => q.path === '/v1/settings').length, 0);
+});
+
+function noticeApi(version = '1.53.0') {
+    const notice = {
+        id: 'n0000001-aaaa', status: 'active', prefix: '[Notice · until 12-18]', text: 'Use the work account', targetLabel: '2 sessions',
+        sessions: [
+            { sessionId: 'aaaa1111-x', name: 'A', workspaceName: 'W', state: 'read', at: '2026-12-16T01:00:00.000Z' },
+            { sessionId: 'bbbb2222-x', name: 'B', workspaceName: 'W', state: 'pending', reason: 'working', at: null }
+        ]
+    };
+    return startRoutedApi({
+        'GET /v1/health': { version },
+        'GET /v1/sessions': [session('aaaa1111-x'), session('bbbb2222-x')],
+        'GET /v1/notices': { notices: [notice] },
+        'POST /v1/notices': { notice },
+        'POST /v1/notices/n0000001-aaaa/release': { notice: { ...notice, status: 'released' } },
+        'DELETE /v1/notices/n0000001-aaaa': { removed: true }
+    });
+}
+
+test('notices: inside an app terminal it reads ?mine=1 with the caller header · outside it needs --session', async (t) => {
+    const api = await noticeApi();
+    t.after(api.close);
+    const inside = await runClimInSession(['notices'], api.url, 'aaaa1111-x');
+    assert.equal(inside.status, 0, inside.stderr);
+    const read = api.requests.find((q) => q.path === '/v1/notices');
+    assert.equal(read.search, '?mine=1');
+    assert.equal(read.caller, 'aaaa1111-x');
+    assert.match(inside.stdout, /\[Notice · until 12-18\] Use the work account/);
+    const outside = await runClimInSession(['notices'], api.url);
+    assert.notEqual(outside.status, 0);
+    assert.match(outside.stderr, /--session/);
+    const named = await runClimInSession(['notices', '--session', 'bbbb2222-x'], api.url);
+    assert.equal(named.status, 0, named.stderr);
+    assert.equal(api.requests.filter((q) => q.path === '/v1/notices').at(-1).search, '?session=bbbb2222-x');
+});
+
+test('notice list reads without ?mine — looking at the list does not mark the caller\'s own notices read', async (t) => {
+    const api = await noticeApi();
+    t.after(api.close);
+    const r = await runClimInSession(['notice', 'list'], api.url, 'aaaa1111-x');
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(api.requests.filter((q) => q.path === '/v1/notices').map((q) => q.search), ['']);
+    assert.match(r.stdout, /waiting · working/);
+    assert.match(r.stdout, /read \d\d:\d\d/);
+});
+
+test('notice new: who and how long go into the body — --to repeated or comma-separated, no length means today only, no target sends nothing', async (t) => {
+    const api = await noticeApi();
+    t.after(api.close);
+    const r = await runClimInSession(['notice', 'new', 'Use', 'the work account', '--to', 'aaaa1111-x', '--to', 'bbbb2222-x', '--tag', 'batch', '--tag', 'night', '--role', 'work,lead', '--folder', 'Batch', '--days', '3'], api.url);
+    assert.equal(r.status, 0, r.stderr);
+    const posts = () => api.requests.filter((q) => q.method === 'POST' && q.path === '/v1/notices');
+    assert.deepEqual(posts()[0].body, { text: 'Use the work account', to: { sessions: ['aaaa1111-x', 'bbbb2222-x'], folders: ['Batch'], tags: ['batch', 'night'], roles: ['work', 'lead'] }, days: 3 });
+    await runClimInSession(['notice', 'new', 'x', '--to', 'aaaa1111-x,bbbb2222-x'], api.url);
+    assert.deepEqual(posts().at(-1).body.to.sessions, ['aaaa1111-x', 'bbbb2222-x']);
+    await runClimInSession(['notice', 'new', 'x', '--all'], api.url);
+    assert.deepEqual(posts().at(-1).body, { text: 'x', to: { all: true }, days: 1 });
+    await runClimInSession(['notice', 'new', 'x', '--all', '--until-released'], api.url);
+    assert.deepEqual(posts().at(-1).body, { text: 'x', to: { all: true }, untilReleased: true });
+    await runClimInSession(['notice', 'new', 'x', '--all', '--until', '2026-12-20'], api.url);
+    assert.deepEqual(posts().at(-1).body, { text: 'x', to: { all: true }, until: '2026-12-20' });
+    const before = posts().length;
+    assert.equal((await runClimInSession(['notice', 'new', 'x'], api.url)).status, 2);
+    assert.equal((await runClimInSession(['notice', 'new', 'x', '--all', '--days', '2', '--until', '2026-12-20'], api.url)).status, 2);
+    assert.equal((await runClimInSession(['notice', 'new', '--all'], api.url)).status, 2);
+    assert.equal(posts().length, before);
+});
+
+test('notice release · rm: a prefix finds the notice · only the --to sessions get the release line', async (t) => {
+    const api = await noticeApi();
+    t.after(api.close);
+    const r = await runClimInSession(['notice', 'release', 'n0000001', '--to', 'bbbb2222-x', '--text', 'Back to personal'], api.url);
+    assert.equal(r.status, 0, r.stderr);
+    const releases = () => api.requests.filter((q) => q.path.endsWith('/release'));
+    assert.deepEqual(releases()[0].body, { sessions: ['bbbb2222-x'], text: 'Back to personal' });
+    const quiet = await runClimInSession(['notice', 'release', 'n0000001'], api.url);
+    assert.equal(quiet.status, 0, quiet.stderr);
+    assert.deepEqual(releases().at(-1).body, { sessions: [] });
+    assert.match(quiet.stdout, /no session gets a line/);
+    const rm = await runClimInSession(['notice', 'rm', 'n0000001'], api.url);
+    assert.equal(rm.status, 0, rm.stderr);
+    assert.ok(api.requests.some((q) => q.method === 'DELETE' && q.path === '/v1/notices/n0000001-aaaa'));
+    assert.equal((await runClimInSession(['notice', 'rm', 'zzzz'], api.url)).status, 4);
+});
+
+test('notices · notice: app 1.52 is stopped before /v1/notices is called and the error names 1.53', async (t) => {
+    const api = await noticeApi('1.52.0');
+    t.after(api.close);
+    for (const args of [['notices'], ['notice', 'list'], ['notice', 'new', 'x', '--all']]) {
+        const r = await runClimInSession(args, api.url, 'aaaa1111-x');
+        assert.equal(r.status, 1, args.join(' '));
+        assert.match(r.stderr, /1\.53\.0\+/);
+    }
+    assert.equal(api.requests.filter((q) => q.path.startsWith('/v1/notices')).length, 0);
+});
+
+// clim --on <host> <command>: this Mac's API passes the call to /v1/hosts/<host>/api (app 1.53+).
+function forwardApi({ forwardMissing = false, remoteError = null } = {}) {
+    const requests = [];
+    const server = createServer((req, res) => {
+        req.resume();
+        req.on('end', () => {
+            requests.push({ method: req.method, rawPath: req.url });
+            res.setHeader('content-type', 'application/json');
+            const forwarded = /^\/v1\/hosts\/([^/]+)\/api(\/.*)$/.exec(req.url);
+            if (forwarded && forwardMissing) {
+                res.statusCode = 404;
+                return res.end(JSON.stringify({ error: { code: 'no_route', message: `No route for ${req.method} ${req.url}` } }));
+            }
+            if (forwarded && remoteError) {
+                res.statusCode = remoteError.status;
+                return res.end(JSON.stringify(remoteError.body));
+            }
+            if (forwarded && forwarded[2] === '/v1/crons') return res.end(JSON.stringify({ crons: [] }));
+            if (forwarded && forwarded[2].startsWith('/v1/sessions')) return res.end(JSON.stringify([]));
+            if (req.url === '/v1/crons') return res.end(JSON.stringify({ crons: [{ name: 'here' }] }));
+            res.statusCode = 404;
+            res.end(JSON.stringify({ error: { code: 'not_found', message: req.url } }));
+        });
+    });
+    return listen(server).then((api) => ({ ...api, requests }));
+}
+
+test('--on <host> forwards to /v1/hosts/<host>/api — before or after the command', async (t) => {
+    const api = await forwardApi();
+    t.after(api.close);
+    const r = await runClim(['--on', 'Build box', 'crons'], api.url);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(api.requests.map((q) => q.rawPath), ['/v1/hosts/Build%20box/api/v1/crons']);
+    const s = await runClim(['sessions', '--all', '--on=mini'], api.url);
+    assert.equal(s.status, 0, s.stderr);
+    assert.equal(api.requests.at(-1).rawPath, '/v1/hosts/mini/api/v1/sessions?scope=all');
+    const after = await runClim(['crons', '--on', 'mini'], api.url);
+    assert.equal(after.status, 0, after.stderr);
+    assert.equal(api.requests.at(-1).rawPath, '/v1/hosts/mini/api/v1/crons');
+});
+
+test('without --on everything stays on this Mac — open --host is not forwarded', async (t) => {
+    const api = await forwardApi();
+    t.after(api.close);
+    const r = await runClim(['crons', '--json'], api.url);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(api.requests.at(-1).rawPath, '/v1/crons');
+    await runClim(['open', '/work/proj', '--host', 'build-box', '--json', '--no-policy'], api.url);
+    assert.ok(api.requests.every((q) => !q.rawPath.includes('/api/')), JSON.stringify(api.requests));
+});
+
+test('--on without a host, or twice with different hosts, is a usage error (2) and sends nothing', async (t) => {
+    const api = await forwardApi();
+    t.after(api.close);
+    const r = await runClim(['crons', '--on'], api.url);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /--on needs the name/);
+    const twice = await runClim(['--on', 'a', 'crons', '--on', 'b'], api.url);
+    assert.equal(twice.status, 2);
+    assert.match(twice.stderr, /once/);
+    assert.equal(api.requests.length, 0);
+});
+
+test('--on: an app that does not know it says to update; the codes of the other Mac come with a hint', async (t) => {
+    const old = await forwardApi({ forwardMissing: true });
+    t.after(old.close);
+    const r = await runClim(['--on', 'mini', 'crons'], old.url);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /does not know --on/);
+
+    const cases = [
+        [409, 'remote_api_off', /Control API is off/],
+        [502, 'ssh_failed', /clim hosts check/],
+        [502, 'remote_token_rejected', /restart CLI Manager there/],
+        [504, 'remote_timeout', /30 seconds/],
+        [403, 'forwarded_call', /not passed on again/],
+        [409, 'host_disabled', /turned off in Settings/],
+        [404, 'unknown_host', /clim hosts/]
+    ];
+    for (const [status, code, hint] of cases) {
+        const api = await forwardApi({ remoteError: { status, body: { error: { code, message: `${code} from the app` } } } });
+        t.after(api.close);
+        const answer = await runClim(['--on', 'mini', 'crons'], api.url);
+        assert.equal(answer.status, 1, code);
+        assert.match(answer.stderr, new RegExp(code));
+        assert.match(answer.stderr, hint, code);
+    }
+});
+
+test('--on: a redirect from the other Mac is 502 remote_redirect — "not followed" and the status number, wherever the app put it', async (t) => {
+    let where = 'error';
+    const api = await startRoutedApi({
+        'GET /v1/hosts/mini/api/v1/crons': () => ({
+            __status: 502,
+            body: where === 'error'
+                ? { error: { code: 'remote_redirect', message: 'Build box answered 301 — not followed.', remoteStatus: 301 } }
+                : { error: { code: 'remote_redirect', message: 'Build box answered 307 — not followed.' }, remoteStatus: 307 }
+        })
+    });
+    t.after(api.close);
+    const r = await runClim(['--on', 'mini', 'crons'], api.url);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /remote_redirect/);
+    assert.match(r.stderr, /it was not followed \(301\)/);
+    where = 'top';
+    const top = await runClim(['--on', 'mini', 'crons'], api.url);
+    assert.match(top.stderr, /it was not followed \(307\)/);
+});
+
+test('--on: after the word hosts a bare --on is the enable flag — forward hosts with --on before the command or --on=<host>', async (t) => {
+    const api = await startRoutedApi({
+        'GET /v1/health': { version: '1.53.0' },
+        'GET /v1/hosts': { hosts: [{ id: 'h1', name: 'Mini', target: 'mini', enabled: false, addedBy: 'api' }] },
+        'POST /v1/hosts/Mini': (body) => ({ host: { id: 'h1', name: 'Mini', target: 'mini', enabled: body.enabled ?? false } }),
+        'GET /v1/hosts/Mini/api/v1/hosts': { hosts: [] },
+        'GET /v1/hosts/Mini/api/v1/health': { version: '1.53.0' }
+    });
+    t.after(api.close);
+    const edit = await runClim(['hosts', 'edit', 'Mini', '--on'], api.url);
+    assert.equal(edit.status, 0, edit.stderr);
+    const post = api.requests.find((q) => q.method === 'POST' && q.path === '/v1/hosts/Mini');
+    assert.equal(post?.body?.enabled, true, JSON.stringify(api.requests));
+    assert.ok(api.requests.every((q) => !q.path.includes('/api/')), JSON.stringify(api.requests.map((q) => q.path)));
+
+    const before = api.requests.length;
+    const forwarded = await runClim(['--on', 'Mini', 'hosts'], api.url);
+    assert.equal(forwarded.status, 0, forwarded.stderr);
+    assert.ok(api.requests.slice(before).every((q) => q.path.startsWith('/v1/hosts/Mini/api/')), JSON.stringify(api.requests.slice(before).map((q) => q.path)));
+    const inline = await runClim(['hosts', '--on=Mini'], api.url);
+    assert.equal(inline.status, 0, inline.stderr);
+    assert.equal(api.requests.at(-1).path, '/v1/hosts/Mini/api/v1/hosts');
+});
+
+test('--on: the version gate measures the other Mac — an old other Mac is refused before the call, a new one is passed on', async (t) => {
+    const api = await startRoutedApi({
+        'GET /v1/hosts/Old/api/v1/health': { version: '1.52.0' },
+        'GET /v1/hosts/Old/api/v1/notices': { notices: [] },
+        'GET /v1/hosts/New/api/v1/health': { version: '1.53.0' },
+        'GET /v1/hosts/New/api/v1/notices': { notices: [] }
+    });
+    t.after(api.close);
+    const old = await runClim(['--on', 'Old', 'notice', 'list'], api.url);
+    assert.equal(old.status, 1);
+    assert.match(old.stderr, /1\.53\.0\+/);
+    assert.ok(!api.requests.some((q) => q.path === '/v1/hosts/Old/api/v1/notices'));
+    const fresh = await runClim(['--on', 'New', 'notice', 'list'], api.url);
+    assert.equal(fresh.status, 0, fresh.stderr);
+    assert.match(fresh.stdout, /No notices/);
 });
