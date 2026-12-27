@@ -9,6 +9,8 @@ take over at any time.
 
 [한국어 README](README.ko.md) · Demo video: _coming soon_ <!-- TODO: site URL -->
 
+> Part of [woorichicken/skills](https://github.com/woorichicken/skills), where all my agent skills live. This repository stays the source for the CLI Manager skills; the collection carries a copy refreshed daily.
+
 ```bash
 npx skills add woorichicken/climanager-session@climanager-session
 ```

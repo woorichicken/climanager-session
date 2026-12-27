@@ -2,6 +2,8 @@
 
 [English README](README.md) · 데모 영상: _준비 중_ <!-- TODO: site URL -->
 
+> 제 공개 스킬은 모두 [woorichicken/skills](https://github.com/woorichicken/skills)에 모여 있습니다. CLI Manager 스킬의 정본은 이 저장소이고, 모음에는 매일 한 번 맞추는 사본이 있습니다.
+
 코딩 에이전트가 [CLI Manager](https://github.com/woorichicken/CLI_manager) 안에 **눈에 보이는** 터미널 세션을 열고,
 거기서 다른 에이전트를 돌리고, 끝날 때까지 기다렸다가 화면을 읽게 해 주는 스킬입니다. 사용자는 같은 터미널을
 보면서 언제든 직접 입력하거나 AI 연결을 끊을 수 있습니다.
