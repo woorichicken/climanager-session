@@ -1,3 +1,7 @@
+> [!IMPORTANT]
+> **This repository is archived (2026-12-27). The skill moved to [woorichicken/skills](https://github.com/woorichicken/skills)**, where updates, issues and pull requests continue.
+> Install or reinstall from there: `npx skills add woorichicken/skills@climanager-session` (also `@climanager-onboarding`, `@climanager-team`, `@climanager-plugin`)
+
 # climanager-session
 
 [![skills.sh](https://skills.sh/b/woorichicken/climanager-session)](https://skills.sh/woorichicken/climanager-session)
@@ -9,10 +13,8 @@ take over at any time.
 
 [한국어 README](README.ko.md) · Demo video: _coming soon_ <!-- TODO: site URL -->
 
-> Part of [woorichicken/skills](https://github.com/woorichicken/skills), where all my agent skills live. This repository stays the source for the CLI Manager skills; the collection carries a copy refreshed daily.
-
 ```bash
-npx skills add woorichicken/climanager-session@climanager-session
+npx skills add woorichicken/skills@climanager-session
 ```
 
 ## Skills in this repository
@@ -21,12 +23,12 @@ npx skills add woorichicken/climanager-session@climanager-session
 
 | Skill | What it does | Install |
 | --- | --- | --- |
-| [`climanager-session`](skills/climanager-session/SKILL.md) | **Required.** The engine: open visible sessions, type, wait, read the screen | `npx skills add woorichicken/climanager-session@climanager-session -g` |
-| [`climanager-onboarding`](skills/climanager-onboarding/SKILL.md) | Optional. First-time setup with you, step by step: API on, project folder, a test session, then templates, the Chat view and the phone connection if you want them. Needs `climanager-session` | `npx skills add woorichicken/climanager-session@climanager-onboarding -g` |
-| [`climanager-team`](skills/climanager-team/SKILL.md) | Optional. A home folder and role cards for a chief session that runs project leads and work sessions. Needs `climanager-session` | `npx skills add woorichicken/climanager-session@climanager-team -g` |
-| [`climanager-plugin`](skills/climanager-plugin/SKILL.md) | Optional. Build your own CLI Manager plugin — a header button and tab page, or a group in the Chat `@` menu: a template, a checker that uses the app's own manifest rules and runs your server like the app does (CLI Manager 1.40+). Works without `climanager-session` | `npx skills add woorichicken/climanager-session@climanager-plugin -g` |
+| [`climanager-session`](skills/climanager-session/SKILL.md) | **Required.** The engine: open visible sessions, type, wait, read the screen | `npx skills add woorichicken/skills@climanager-session -g` |
+| [`climanager-onboarding`](skills/climanager-onboarding/SKILL.md) | Optional. First-time setup with you, step by step: API on, project folder, a test session, then templates, the Chat view and the phone connection if you want them. Needs `climanager-session` | `npx skills add woorichicken/skills@climanager-onboarding -g` |
+| [`climanager-team`](skills/climanager-team/SKILL.md) | Optional. A home folder and role cards for a chief session that runs project leads and work sessions. Needs `climanager-session` | `npx skills add woorichicken/skills@climanager-team -g` |
+| [`climanager-plugin`](skills/climanager-plugin/SKILL.md) | Optional. Build your own CLI Manager plugin — a header button and tab page, or a group in the Chat `@` menu: a template, a checker that uses the app's own manifest rules and runs your server like the app does (CLI Manager 1.40+). Works without `climanager-session` | `npx skills add woorichicken/skills@climanager-plugin -g` |
 
-`npx skills add woorichicken/climanager-session --list` shows them all.
+`npx skills add woorichicken/skills --list` shows them all.
 
 ## What you can say
 
@@ -68,8 +70,8 @@ on `127.0.0.1:47821`.
 **3. Install the skill**
 
 ```bash
-npx skills add woorichicken/climanager-session@climanager-session        # this project
-npx skills add woorichicken/climanager-session@climanager-session -g     # all projects
+npx skills add woorichicken/skills@climanager-session        # this project
+npx skills add woorichicken/skills@climanager-session -g     # all projects
 ```
 
 **4. Check the connection** (Node 18+). With `-g` for Claude Code the script lands in
